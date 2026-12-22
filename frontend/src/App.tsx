@@ -164,7 +164,10 @@ function MainContent() {
             }}
           />
         ) : activeView === 'tomar-pedido' ? (
-          <TomaPedido mesaIdInicial={mesaSeleccionada} />
+          <TomaPedido
+            mesaIdInicial={mesaSeleccionada}
+            onVolver={() => setSelectedView('mapa')}
+          />
         ) : activeView === 'control-caja' ? (
           <ControlCaja />
         ) : activeView === 'inventario' ? (

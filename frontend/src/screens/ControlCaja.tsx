@@ -1,6 +1,10 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { traerTodasLasFilas } from '../lib/paginacion'
+import { descargarReporteTurno } from '../lib/reporteTurno'
+import { mensajeDeError } from '../lib/errors'
+import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
 
 // Cliente Supabase tipado flexible para acceder a tablas y RPCs de caja
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -56,6 +60,7 @@ export interface ResumenTurnoData {
 }
 
 export interface CierreResultado {
+  turnoId: number
   esperado: number
   contado: number
   diferencia: number
@@ -179,9 +184,16 @@ const ControlCaja: React.FC = () => {
   const [cerrandoTurno, setCerrandoTurno] = useState<boolean>(false)
   const [resultadoCierre, setResultadoCierre] = useState<CierreResultado | null>(null)
 
+  // Excel del turno: id del turno que se está generando y resultado de la última descarga
+  const [generandoExcelId, setGenerandoExcelId] = useState<number | null>(null)
+  const [avisoExcel, setAvisoExcel] = useState<{ turnoId: number; ok: boolean; texto: string } | null>(null)
+
   // Estados para pestañas (Turno Activo / Histórico de Cajas)
   const [activeTab, setActiveTab] = useState<'activo' | 'historico'>('activo')
   const [historicoTurnos, setHistoricoTurnos] = useState<TurnoCajaCerrado[]>([])
+  const [movimientosPorTurnoHist, setMovimientosPorTurnoHist] = useState<
+    Record<number, MovimientoCaja[]>
+  >({})
   const [loadingHistorico, setLoadingHistorico] = useState<boolean>(false)
   const [errorHistorico, setErrorHistorico] = useState<string | null>(null)
 
@@ -342,6 +354,7 @@ const ControlCaja: React.FC = () => {
         .eq('estado', 'cerrado')
         .order('fecha_cierre', { ascending: false })
 
+      let turnosLista: TurnoCajaCerrado[] = []
       if (error) {
         console.warn('Aviso al ordenar turnos cerrados por fecha_cierre, reintentando por id:', error.message)
         const { data: fallbackData, error: fallbackError } = await supabase
@@ -353,9 +366,33 @@ const ControlCaja: React.FC = () => {
         if (fallbackError) {
           throw fallbackError
         }
-        setHistoricoTurnos((fallbackData as TurnoCajaCerrado[]) || [])
+        turnosLista = (fallbackData as TurnoCajaCerrado[]) || []
       } else {
-        setHistoricoTurnos((data as TurnoCajaCerrado[]) || [])
+        turnosLista = (data as TurnoCajaCerrado[]) || []
+      }
+
+      setHistoricoTurnos(turnosLista)
+
+      // Cargar movimientos asociados para calcular ventas reales y permitir exportación CSV por turno
+      const ids = turnosLista.map((t) => t.id).filter(Boolean)
+      if (ids.length > 0) {
+        const movsHist = await traerTodasLasFilas<MovimientoCaja>((desde, hasta) =>
+          db
+            .from('movimientos_caja')
+            .select('*')
+            .in('turno_id', ids)
+            .order('id', { ascending: false })
+            .range(desde, hasta)
+        )
+
+        const agrupados: Record<number, MovimientoCaja[]> = {}
+        for (const m of movsHist) {
+          if (!agrupados[m.turno_id]) agrupados[m.turno_id] = []
+          agrupados[m.turno_id].push(m)
+        }
+        setMovimientosPorTurnoHist(agrupados)
+      } else {
+        setMovimientosPorTurnoHist({})
       }
     } catch (err: unknown) {
       console.error('Error al cargar histórico de cajas:', err)
@@ -533,6 +570,22 @@ const ControlCaja: React.FC = () => {
     }
   }
 
+  // Descargar el Excel del turno (ventas, inventario y egresos)
+  const handleDescargarExcelTurno = async (turnoId: number) => {
+    setGenerandoExcelId(turnoId)
+    setAvisoExcel(null)
+    try {
+      await descargarReporteTurno(turnoId)
+      setAvisoExcel({ turnoId, ok: true, texto: 'Excel del turno descargado.' })
+    } catch (err: unknown) {
+      console.error('Error al generar el Excel del turno:', err)
+      const msg = mensajeDeError(err, 'Error desconocido')
+      setAvisoExcel({ turnoId, ok: false, texto: `No se pudo generar el Excel: ${msg}` })
+    } finally {
+      setGenerandoExcelId(null)
+    }
+  }
+
   // Cerrar turno con supabase.rpc('cerrar_turno', { p_efectivo_contado })
   const handleConfirmarCierreTurno = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -543,6 +596,9 @@ const ControlCaja: React.FC = () => {
       setErrorMsg('Esta pantalla necesita internet para operar.')
       return
     }
+
+    if (!turnoActivo) return
+    const turnoId = turnoActivo.id
 
     const contadoNum = Number(efectivoContadoInput)
     if (isNaN(contadoNum) || contadoNum < 0) {
@@ -571,12 +627,15 @@ const ControlCaja: React.FC = () => {
       )
 
       setResultadoCierre({
+        turnoId,
         esperado,
         contado,
         diferencia,
         detalles: res,
       })
       setModalCerrarOpen(false)
+      // El turno ya quedó cerrado: si el Excel falla, se puede volver a descargar
+      void handleDescargarExcelTurno(turnoId)
     } catch (err: unknown) {
       setErrorMsg(procesarError(err))
     } finally {
@@ -587,6 +646,7 @@ const ControlCaja: React.FC = () => {
   // Finalizar el cierre y volver a la vista de abrir turno
   const handleFinalizarCierre = () => {
     setResultadoCierre(null)
+    setAvisoExcel(null)
     setTurnoActivo(null)
     setMovimientos([])
     setResumenTurno(null)
@@ -636,6 +696,161 @@ const ControlCaja: React.FC = () => {
     (acc, l) => acc + Number(l.monto_no_cobrado || 0),
     0
   )
+
+  // =========================================================================
+  // EXPORTACIONES CSV / EXCEL PARA CONTABILIDAD Y AUDITORÍA
+  // =========================================================================
+  const exportarMovimientosTurnoCsv = (
+    turnoId: number,
+    listaMovs: MovimientoCaja[],
+    etiqueta = 'activo'
+  ) => {
+    if (listaMovs.length === 0) return
+    downloadCsvReport({
+      filename: `movimientos_caja_turno_${turnoId}_${etiqueta}_${getFechaArchivoStamp()}.csv`,
+      headers: [
+        'ID Movimiento',
+        'Turno ID',
+        'Fecha y Hora',
+        'Tipo',
+        'Categoría',
+        'Concepto',
+        'Método de Pago',
+        'Monto (COP)',
+        'Signo Contable (COP)',
+      ],
+      rows: listaMovs.map((m) => {
+        const monto = Number(m.monto || 0)
+        const esIngreso = m.tipo === 'ingreso'
+        return [
+          m.id,
+          m.turno_id,
+          formatFecha(m.created_at || m.fecha),
+          esIngreso ? 'INGRESO' : 'EGRESO',
+          m.categoria,
+          m.concepto,
+          m.metodo_pago,
+          monto,
+          esIngreso ? monto : -monto,
+        ]
+      }),
+    })
+  }
+
+  const exportarPropinasTurnoCsv = () => {
+    if (!turnoActivo || propinasPorMesero.length === 0) return
+    downloadCsvReport({
+      filename: `propinas_meseros_turno_${turnoActivo.id}_${getFechaArchivoStamp()}.csv`,
+      headers: [
+        'Turno ID',
+        'Mesero',
+        'Propinas en Efectivo (COP)',
+        'Propinas Digitales Nequi/Datáfono (COP)',
+        'Total Propinas (COP)',
+      ],
+      rows: propinasPorMesero.map((p) => [
+        turnoActivo.id,
+        p.mesero || 'Sin asignar',
+        Number(p.en_efectivo || 0),
+        Number(p.digital || 0),
+        Number(p.total || 0),
+      ]),
+    })
+  }
+
+  const exportarLiberacionesCsv = () => {
+    if (!turnoActivo || liberaciones.length === 0) return
+    downloadCsvReport({
+      filename: `mesas_liberadas_sin_cobro_turno_${turnoActivo.id}_${getFechaArchivoStamp()}.csv`,
+      headers: ['Turno ID', 'Fecha y Hora', 'Mesa', 'Motivo', 'Liberada Por', 'Monto No Cobrado (COP)'],
+      rows: liberaciones.map((lib) => [
+        turnoActivo.id,
+        formatFecha(lib.fecha),
+        `Mesa ${lib.mesas?.numero ?? lib.mesa_id}`,
+        lib.motivo,
+        lib.liberada_por_nombre || 'Desconocido',
+        Number(lib.monto_no_cobrado || 0),
+      ]),
+    })
+  }
+
+  const exportarHistoricoCajasCsv = () => {
+    if (historicoTurnos.length === 0) return
+    downloadCsvReport({
+      filename: `historico_cierres_caja_${getFechaArchivoStamp()}.csv`,
+      headers: [
+        'Turno ID',
+        'Fecha Apertura',
+        'Fecha Cierre',
+        'Base Inicial (COP)',
+        'Ventas Netas Sin Propina (COP)',
+        'Propinas Recaudadas (COP)',
+        'Ingresos Efectivo (COP)',
+        'Ingresos Nequi (COP)',
+        'Ingresos Datáfono (COP)',
+        'Egresos / Gastos (COP)',
+        'Efectivo Esperado (COP)',
+        'Efectivo Contado (COP)',
+        'Diferencia Arqueo (COP)',
+      ],
+      rows: historicoTurnos.map((t) => {
+        const movs = movimientosPorTurnoHist[t.id] || []
+        const ingTotal = movs
+          .filter((m) => m.tipo === 'ingreso')
+          .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+        const props = movs
+          .filter((m) => m.tipo === 'ingreso' && m.categoria === 'propina')
+          .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+        const ingEf = movs
+          .filter((m) => m.tipo === 'ingreso' && m.metodo_pago === 'efectivo')
+          .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+        const ingNeq = movs
+          .filter((m) => m.tipo === 'ingreso' && m.metodo_pago === 'nequi')
+          .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+        const ingDat = movs
+          .filter((m) => m.tipo === 'ingreso' && m.metodo_pago === 'datafono')
+          .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+        const egrTotal = movs
+          .filter((m) => m.tipo === 'egreso')
+          .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+        const ventasCalc =
+          movs.length > 0
+            ? Math.max(0, ingTotal - props)
+            : Number(t.total_vendido ?? t.ingresos_total ?? 0)
+        const base = Number(t.base_inicial ?? t.base ?? 0)
+        const esperado = Number(t.efectivo_esperado ?? t.esperado ?? 0)
+        const contado = Number(t.efectivo_contado ?? t.contado ?? 0)
+        const dif =
+          t.diferencia !== undefined && t.diferencia !== null
+            ? Number(t.diferencia)
+            : contado - esperado
+
+        return [
+          t.id,
+          formatFecha(
+            t.fecha_apertura ||
+              t.created_at ||
+              ((t as Record<string, unknown>).fecha as string | undefined)
+          ),
+          formatFecha(
+            t.fecha_cierre ||
+              t.cerrado_at ||
+              ((t as Record<string, unknown>).updated_at as string | undefined)
+          ),
+          base,
+          ventasCalc,
+          props,
+          ingEf,
+          ingNeq,
+          ingDat,
+          egrTotal,
+          esperado,
+          contado,
+          dif,
+        ]
+      }),
+    })
+  }
 
   // Control de acceso: solo visible para cajero y admin (Tarea 4)
   if (role && role !== 'cajero' && role !== 'admin') {
@@ -1078,9 +1293,21 @@ const ControlCaja: React.FC = () => {
                   {movimientos.length}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 italic">
-                * Conteo a ciegas: el total físico se valida al cerrar el turno
-              </p>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <p className="text-xs text-slate-400 italic">
+                  * Conteo a ciegas: el total físico se valida al cerrar el turno
+                </p>
+                {movimientos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => exportarMovimientosTurnoCsv(turnoActivo.id, movimientos, 'activo')}
+                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>📥</span>
+                    <span>Exportar CSV / Excel</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {movimientos.length === 0 ? (
@@ -1169,9 +1396,21 @@ const ControlCaja: React.FC = () => {
                     {propinasPorMesero.length}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400 italic">
-                  * Discriminación de propinas en efectivo y digitales
-                </p>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <p className="text-xs text-slate-400 italic">
+                    * Discriminación de propinas en efectivo y digitales
+                  </p>
+                  {propinasPorMesero.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={exportarPropinasTurnoCsv}
+                      className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-amber-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>📥</span>
+                      <span>Exportar Propinas CSV</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="p-4 sm:p-5 space-y-4">
@@ -1279,9 +1518,21 @@ const ControlCaja: React.FC = () => {
                   {liberaciones.length}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 italic">
-                * Auditoría de mesas liberadas con consumo sin cobrar en este turno
-              </p>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <p className="text-xs text-slate-400 italic">
+                  * Auditoría de mesas liberadas con consumo sin cobrar en este turno
+                </p>
+                {liberaciones.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={exportarLiberacionesCsv}
+                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-rose-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>📥</span>
+                    <span>Exportar CSV</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {liberaciones.length === 0 ? (
@@ -1346,18 +1597,30 @@ const ControlCaja: React.FC = () => {
       ) : (
         /* PESTAÑA: HISTÓRICO DE CAJAS */
         <div className="mt-4 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
             <div>
               <h2 className="text-xl font-black text-white flex items-center gap-2">
                 <span>📅</span> Historial de Turnos Cerrados
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                Auditoría y consulta de cajas de días anteriores y jornadas finalizadas
+                Auditoría y descarga en Excel/CSV de cajas de días anteriores y jornadas finalizadas
               </p>
             </div>
-            <span className="text-xs px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-bold self-start sm:self-center">
-              {historicoTurnos.length} turno{historicoTurnos.length !== 1 ? 's' : ''} registrado{historicoTurnos.length !== 1 ? 's' : ''}
-            </span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="text-xs px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-bold">
+                {historicoTurnos.length} turno{historicoTurnos.length !== 1 ? 's' : ''} registrado{historicoTurnos.length !== 1 ? 's' : ''}
+              </span>
+              {historicoTurnos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={exportarHistoricoCajasCsv}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-extrabold shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>📥</span>
+                  <span>Exportar Histórico CSV / Excel</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {errorHistorico && (
@@ -1406,7 +1669,17 @@ const ControlCaja: React.FC = () => {
                   t.diferencia !== undefined && t.diferencia !== null
                     ? Number(t.diferencia)
                     : contado - esperado
-                const totalVendido = Number(t.total_vendido ?? t.ingresos_total ?? 0)
+                const movsTurno = movimientosPorTurnoHist[t.id] || []
+                const ingresosHist = movsTurno
+                  .filter((m) => m.tipo === 'ingreso')
+                  .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+                const propinasHist = movsTurno
+                  .filter((m) => m.tipo === 'ingreso' && m.categoria === 'propina')
+                  .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+                const totalVendido =
+                  movsTurno.length > 0
+                    ? Math.max(0, ingresosHist - propinasHist)
+                    : Number(t.total_vendido ?? t.ingresos_total ?? 0)
                 const esPositiva = diferencia >= 0
 
                 return (
@@ -1485,6 +1758,39 @@ const ControlCaja: React.FC = () => {
                         </span>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDescargarExcelTurno(t.id)}
+                      disabled={generandoExcelId !== null}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all disabled:opacity-50"
+                    >
+                      {generandoExcelId === t.id ? 'Generando Excel...' : '📥 Excel del turno (ventas, inventario y egresos)'}
+                    </button>
+                    {avisoExcel?.turnoId === t.id && (
+                      <p className={`text-xs font-semibold ${avisoExcel.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+                        {avisoExcel.texto}
+                      </p>
+                    )}
+
+                    {movsTurno.length > 0 && (
+                      <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between text-xs">
+                        <span className="text-slate-400">
+                          {movsTurno.length} movimiento{movsTurno.length !== 1 ? 's' : ''}
+                          {propinasHist > 0 ? ` • Propinas: ${formatCOP(propinasHist)}` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportarMovimientosTurnoCsv(t.id, movsTurno, 'historico')
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-bold transition-all cursor-pointer flex items-center gap-1"
+                        >
+                          <span>📥</span>
+                          <span>Movimientos CSV</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )
               })}
@@ -1865,9 +2171,26 @@ const ControlCaja: React.FC = () => {
               </span>
             </div>
 
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void handleDescargarExcelTurno(resultadoCierre.turnoId)}
+                disabled={generandoExcelId !== null}
+                className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-emerald-600/30 transition-all text-center disabled:opacity-50"
+              >
+                {generandoExcelId !== null ? 'Generando Excel...' : '📥 Descargar Excel del turno'}
+              </button>
+              {avisoExcel && (
+                <p className={`text-xs font-semibold text-center ${avisoExcel.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+                  {avisoExcel.texto}
+                </p>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={handleFinalizarCierre}
+              disabled={generandoExcelId !== null}
               className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition-all text-center"
             >
               Aceptar y Volver a Apertura

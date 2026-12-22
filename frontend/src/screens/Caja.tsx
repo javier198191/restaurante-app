@@ -150,8 +150,15 @@ export const Caja: React.FC = () => {
                   <ul className="text-xs text-slate-300 space-y-1 my-2">
                     {pedido.items.map((item, idx) => (
                       <li key={idx} className="flex flex-col">
-                        <span className="font-semibold">
-                          {item.cantidad}x {item.productos?.nombre || `Producto #${item.producto_id}`}
+                        <span className="font-semibold flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            {item.cantidad}x {item.productos?.nombre || `Producto #${item.producto_id}`}
+                          </span>
+                          {item.es_para_llevar && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black">
+                              🥡 PARA LLEVAR{item.envase_nombre ? ` (${item.envase_nombre})` : ''}
+                            </span>
+                          )}
                         </span>
                         {item.nota && (
                           <span className="text-amber-300 italic pl-3">* {item.nota}</span>
@@ -238,10 +245,15 @@ export const Caja: React.FC = () => {
                   {/* Resumen de items del pedido */}
                   <div className="text-sm text-slate-300 space-y-0.5 mt-2">
                     {pedido.items.map((it, idx) => (
-                      <div key={idx} className="flex items-baseline gap-2">
+                      <div key={idx} className="flex items-baseline gap-2 flex-wrap">
                         <span className="font-bold text-slate-200">
                           {it.cantidad}x {it.productos?.nombre || `Item #${it.producto_id}`}
                         </span>
+                        {it.es_para_llevar && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black">
+                            🥡 PARA LLEVAR{it.envase_nombre ? ` (${it.envase_nombre})` : ''}
+                          </span>
+                        )}
                         {it.nota && (
                           <span className="text-xs text-amber-300 italic">
                             ({it.nota})

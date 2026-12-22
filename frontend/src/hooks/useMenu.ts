@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { openDB } from 'idb'
 import { supabase } from '../lib/supabase'
-import type { Producto, Categoria } from '../types/database'
+import type { Producto, Categoria, Envase } from '../types/database'
 
 const DB_NAME = 'restaurante_menu_db'
 const DB_VERSION = 1
@@ -18,13 +18,20 @@ interface RawProductRow {
   precio: number | string
   categoria_id: number
   disponible: boolean
+  envase_id?: number | null
   categorias?: Categoria | null
+  envases?: Envase | null
   created_at?: string
 }
 
 // Cache global en memoria durante la sesión activa
 let memoryCache: MenuData | null = null
 let inFlightQuery: Promise<MenuData> | null = null
+
+export function invalidateMenuCache(): void {
+  memoryCache = null
+  inFlightQuery = null
+}
 
 async function getDB() {
   return openDB(DB_NAME, DB_VERSION, {
@@ -65,16 +72,27 @@ async function writeToIndexedDB(data: MenuData): Promise<void> {
 }
 
 async function fetchMenuFromSupabase(): Promise<MenuData> {
+  let rawRows: RawProductRow[] = []
+
   const { data, error } = await supabase
     .from('productos')
-    .select('*, categorias(*)')
+    .select('*, categorias(*), envases(*)')
     .eq('disponible', true)
 
   if (error) {
-    throw error
-  }
+    // Respaldo compatible si la migración 008 aún no se ha ejecutado en Supabase
+    const fallback = await supabase
+      .from('productos')
+      .select('*, categorias(*)')
+      .eq('disponible', true)
 
-  const rawRows = (data as unknown as RawProductRow[]) || []
+    if (fallback.error) {
+      throw fallback.error
+    }
+    rawRows = (fallback.data as unknown as RawProductRow[]) || []
+  } else {
+    rawRows = (data as unknown as RawProductRow[]) || []
+  }
 
   // Mapeo seguro de productos
   const productos: Producto[] = rawRows.map((item) => ({
@@ -83,7 +101,15 @@ async function fetchMenuFromSupabase(): Promise<MenuData> {
     precio: Number(item.precio),
     categoria_id: item.categoria_id,
     disponible: item.disponible,
+    envase_id: item.envase_id ?? null,
     categorias: item.categorias || null,
+    envases:
+      item.envases && item.envases.activo !== false
+        ? {
+            ...item.envases,
+            precio_adicional: Number(item.envases.precio_adicional) || 0,
+          }
+        : null,
     created_at: item.created_at,
   }))
 

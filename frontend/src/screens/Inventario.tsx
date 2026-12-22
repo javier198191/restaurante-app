@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
-import type { Insumo, Producto, Categoria } from '../types/database'
+import { mensajeDeError } from '../lib/errors'
+import type { Insumo, Producto, Categoria, Envase } from '../types/database'
+import { invalidateMenuCache } from '../hooks/useMenu'
+import { traerTodasLasFilas } from '../lib/paginacion'
+import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
 
 // Cliente Supabase flexible para operaciones de inventario
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,7 +39,7 @@ interface FilaRecetaModal {
   cantidad: number | string
 }
 
-type TabType = 'insumos' | 'carta-recetas' | 'auditoria'
+type TabType = 'insumos' | 'carta-recetas' | 'envases' | 'auditoria'
 type TipoMovimiento = 'entrada' | 'merma' | 'ajuste_positivo' | 'ajuste_negativo'
 
 const UNIDADES_DISPONIBLES = ['porcion', 'und', 'g', 'kg', 'ml', 'l']
@@ -81,6 +85,8 @@ export const Inventario: React.FC = () => {
   const [insumos, setInsumos] = useState<Insumo[]>([])
   const [productos, setProductos] = useState<Producto[]>([])
   const [categorias, setCategorias] = useState<Categoria[]>([])
+  const [envases, setEnvases] = useState<Envase[]>([])
+  const [migracionEnvasesPendiente, setMigracionEnvasesPendiente] = useState<boolean>(false)
   const [todasLasRecetas, setTodasLasRecetas] = useState<RecetaItem[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [notification, setNotification] = useState<{
@@ -126,16 +132,35 @@ export const Inventario: React.FC = () => {
   const [formPlatoNombre, setFormPlatoNombre] = useState<string>('')
   const [formPlatoCategoriaId, setFormPlatoCategoriaId] = useState<string>('')
   const [formPlatoPrecio, setFormPlatoPrecio] = useState<string>('')
+  const [formPlatoEnvaseId, setFormPlatoEnvaseId] = useState<string>('')
   const [formPlatoDisponible, setFormPlatoDisponible] = useState<boolean>(true)
   const [formFilasReceta, setFormFilasReceta] = useState<FilaRecetaModal[]>([])
   const [guardando, setGuardando] = useState<boolean>(false)
   const guardandoPlato = guardando
-  const setGuardandoPlato = setGuardando
 
   // Sub-formulario: Crear Nueva Categoría al instante
   const [mostrarCrearCategoria, setMostrarCrearCategoria] = useState<boolean>(false)
   const [nuevaCatNombre, setNuevaCatNombre] = useState<string>('')
   const [guardandoCategoria, setGuardandoCategoria] = useState<boolean>(false)
+
+  // Sub-formulario: Crear Nuevo Envase al instante dentro del modal de plato
+  const [mostrarCrearEnvaseRapido, setMostrarCrearEnvaseRapido] = useState<boolean>(false)
+  const [nuevoEnvaseRapidoNombre, setNuevoEnvaseRapidoNombre] = useState<string>('')
+  const [nuevoEnvaseRapidoPrecio, setNuevoEnvaseRapidoPrecio] = useState<string>('1000')
+  const [guardandoEnvaseRapido, setGuardandoEnvaseRapido] = useState<boolean>(false)
+
+  // ==========================================
+  // ESTADOS - PESTAÑA ENVASES / RECIPIENTES (PARA LLEVAR)
+  // ==========================================
+  const [busquedaEnvase, setBusquedaEnvase] = useState<string>('')
+  const [filtroEstadoEnvase, setFiltroEstadoEnvase] = useState<'activos' | 'inactivos' | 'todos'>('activos')
+  const [modalEnvaseAbierto, setModalEnvaseAbierto] = useState<boolean>(false)
+  const [envaseEditando, setEnvaseEditando] = useState<Envase | null>(null)
+  const [formEnvaseNombre, setFormEnvaseNombre] = useState<string>('')
+  const [formEnvaseDescripcion, setFormEnvaseDescripcion] = useState<string>('')
+  const [formEnvasePrecio, setFormEnvasePrecio] = useState<string>('1000')
+  const [formEnvaseActivo, setFormEnvaseActivo] = useState<boolean>(true)
+  const [guardandoEnvase, setGuardandoEnvase] = useState<boolean>(false)
 
   // ==========================================
   // ESTADOS - PESTAÑA 3: AUDITORÍA Y MERMAS
@@ -159,7 +184,7 @@ export const Inventario: React.FC = () => {
       setInsumos((data as Insumo[]) || [])
     } catch (err: unknown) {
       console.error('Error al cargar insumos:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `No se pudieron cargar insumos: ${msg}` })
     }
   }, [])
@@ -178,14 +203,52 @@ export const Inventario: React.FC = () => {
     }
   }, [])
 
+  const cargarEnvases = useCallback(async () => {
+    try {
+      const { data, error } = await db
+        .from('envases')
+        .select('*')
+        .order('precio_adicional', { ascending: true })
+        .order('nombre', { ascending: true })
+
+      if (error) {
+        const code = String(error.code || '')
+        const msg = String(error.message || '')
+        if (code === '42P01' || code === 'PGRST205' || msg.includes('envases')) {
+          setMigracionEnvasesPendiente(true)
+          setEnvases([])
+          return
+        }
+        throw error
+      }
+      setMigracionEnvasesPendiente(false)
+      setEnvases(
+        ((data as Envase[]) || []).map((e) => ({
+          ...e,
+          precio_adicional: Number(e.precio_adicional) || 0,
+        }))
+      )
+    } catch (err: unknown) {
+      console.warn('Aviso al cargar envases:', err)
+    }
+  }, [])
+
   const cargarProductos = useCallback(async () => {
     try {
       const { data, error } = await db
         .from('productos')
-        .select('id, nombre, precio, categoria_id, disponible, categorias(id, nombre)')
+        .select('id, nombre, precio, categoria_id, disponible, envase_id, categorias(id, nombre), envases(id, nombre, precio_adicional, activo)')
         .order('nombre')
 
-      if (error) throw error
+      if (error) {
+        const fallback = await db
+          .from('productos')
+          .select('id, nombre, precio, categoria_id, disponible, categorias(id, nombre)')
+          .order('nombre')
+        if (fallback.error) throw fallback.error
+        setProductos((fallback.data as Producto[]) || [])
+        return
+      }
       setProductos((data as Producto[]) || [])
     } catch (err: unknown) {
       console.error('Error al cargar productos:', err)
@@ -218,7 +281,7 @@ export const Inventario: React.FC = () => {
       setMovimientos((data as MovimientoItem[]) || [])
     } catch (err: unknown) {
       console.error('Error al cargar movimientos:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `No se pudieron cargar movimientos: ${msg}` })
     } finally {
       setCargandoMovimientos(false)
@@ -231,13 +294,14 @@ export const Inventario: React.FC = () => {
       await Promise.all([
         cargarInsumos(),
         cargarCategorias(),
+        cargarEnvases(),
         cargarProductos(),
         cargarTodasLasRecetas(),
       ])
       setLoading(false)
     }
     void init()
-  }, [cargarInsumos, cargarCategorias, cargarProductos, cargarTodasLasRecetas])
+  }, [cargarInsumos, cargarCategorias, cargarEnvases, cargarProductos, cargarTodasLasRecetas])
 
   useEffect(() => {
     if (activeTab === 'auditoria') {
@@ -256,6 +320,38 @@ export const Inventario: React.FC = () => {
   }, [insumos])
 
   const insumosActivos = useMemo(() => insumos.filter((i) => i.activo), [insumos])
+
+  const envasesMap = useMemo(() => {
+    const map = new Map<number, Envase>()
+    envases.forEach((e) => map.set(e.id, e))
+    return map
+  }, [envases])
+
+  const envasesActivos = useMemo(() => envases.filter((e) => e.activo), [envases])
+
+  const conteoPlatosPorEnvase = useMemo(() => {
+    const map = new Map<number, number>()
+    productos.forEach((p) => {
+      if (p.envase_id) {
+        map.set(p.envase_id, (map.get(p.envase_id) || 0) + 1)
+      }
+    })
+    return map
+  }, [productos])
+
+  const envasesFiltrados = useMemo(() => {
+    return envases.filter((e) => {
+      if (busquedaEnvase.trim() !== '') {
+        const q = busquedaEnvase.toLowerCase().trim()
+        const matchNombre = e.nombre.toLowerCase().includes(q)
+        const matchDesc = (e.descripcion || '').toLowerCase().includes(q)
+        if (!matchNombre && !matchDesc) return false
+      }
+      if (filtroEstadoEnvase === 'activos') return e.activo
+      if (filtroEstadoEnvase === 'inactivos') return !e.activo
+      return true
+    })
+  }, [envases, busquedaEnvase, filtroEstadoEnvase])
 
   // Agrupación de recetas por producto_id para visualización inmediata en tarjetas
   const recetasPorProducto = useMemo(() => {
@@ -373,7 +469,7 @@ export const Inventario: React.FC = () => {
       await cargarInsumos()
     } catch (err: unknown) {
       console.error('Error al guardar insumo:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `Error al guardar insumo: ${msg}` })
     } finally {
       setGuardandoInsumo(false)
@@ -403,7 +499,7 @@ export const Inventario: React.FC = () => {
       await cargarInsumos()
     } catch (err: unknown) {
       console.error('Error al cambiar estado de insumo:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `No se pudo cambiar estado: ${msg}` })
     }
   }
@@ -456,7 +552,7 @@ export const Inventario: React.FC = () => {
       await cargarInsumos()
     } catch (err: unknown) {
       console.error('Error al registrar movimiento:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `Error al registrar movimiento: ${msg}` })
     } finally {
       setGuardandoMovimiento(false)
@@ -501,7 +597,7 @@ export const Inventario: React.FC = () => {
         prev.map((p) => (p.id === prod.id ? { ...p, disponible: !nuevoEstado } : p))
       )
       console.error('Error al cambiar disponibilidad:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `No se pudo cambiar estado del plato: ${msg}` })
     }
   }
@@ -512,10 +608,14 @@ export const Inventario: React.FC = () => {
     setFormPlatoNombre('')
     setFormPlatoCategoriaId(categorias[0]?.id ? String(categorias[0].id) : '')
     setFormPlatoPrecio('')
+    setFormPlatoEnvaseId('')
     setFormPlatoDisponible(true)
     setFormFilasReceta([])
     setMostrarCrearCategoria(false)
     setNuevaCatNombre('')
+    setMostrarCrearEnvaseRapido(false)
+    setNuevoEnvaseRapidoNombre('')
+    setNuevoEnvaseRapidoPrecio('1000')
     setModalPlatoAbierto(true)
   }
 
@@ -525,6 +625,7 @@ export const Inventario: React.FC = () => {
     setFormPlatoNombre(prod.nombre)
     setFormPlatoCategoriaId(String(prod.categoria_id))
     setFormPlatoPrecio(String(prod.precio))
+    setFormPlatoEnvaseId(prod.envase_id ? String(prod.envase_id) : '')
     setFormPlatoDisponible(prod.disponible)
 
     // Cargar ingredientes actuales configurados en receta
@@ -537,6 +638,9 @@ export const Inventario: React.FC = () => {
     )
     setMostrarCrearCategoria(false)
     setNuevaCatNombre('')
+    setMostrarCrearEnvaseRapido(false)
+    setNuevoEnvaseRapidoNombre('')
+    setNuevoEnvaseRapidoPrecio('1000')
     setModalPlatoAbierto(true)
   }
 
@@ -565,8 +669,6 @@ export const Inventario: React.FC = () => {
     setFormFilasReceta((prev) => prev.filter((_, i) => i !== index))
   }
 
-  const quitarFilaReceta = eliminarFilaReceta
-
   // 5. Crear categoría rápida al instante si no existe
   const handleCrearCategoriaRapida = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -591,10 +693,154 @@ export const Inventario: React.FC = () => {
       setNotification({ type: 'success', message: `Categoría "${nombre}" creada y seleccionada.` })
     } catch (err: unknown) {
       console.error('Error al crear categoría:', err)
-      const msg = err instanceof Error ? err.message : String(err)
+      const msg = mensajeDeError(err, 'Error desconocido')
       setNotification({ type: 'error', message: `No se pudo crear la categoría: ${msg}` })
     } finally {
       setGuardandoCategoria(false)
+    }
+  }
+
+  // 5b. Crear envase rápido desde el modal de plato + CRUD completo de envases
+  const handleCrearEnvaseRapido = async () => {
+    const nombre = nuevoEnvaseRapidoNombre.trim()
+    const precioAdicional = Number(nuevoEnvaseRapidoPrecio)
+    if (!nombre) return
+    if (isNaN(precioAdicional) || precioAdicional < 0) {
+      setNotification({ type: 'error', message: 'El precio del envase debe ser mayor o igual a 0.' })
+      return
+    }
+
+    setGuardandoEnvaseRapido(true)
+    try {
+      const { data, error } = await db
+        .from('envases')
+        .insert({
+          nombre,
+          precio_adicional: Math.round(precioAdicional),
+          activo: true,
+        })
+        .select()
+        .single()
+
+      if (error) throw error
+
+      const nuevoEnv = {
+        ...(data as Envase),
+        precio_adicional: Number((data as Envase).precio_adicional) || 0,
+      }
+      setEnvases((prev) =>
+        [...prev, nuevoEnv].sort((a, b) => a.precio_adicional - b.precio_adicional)
+      )
+      setFormPlatoEnvaseId(String(nuevoEnv.id))
+      setNuevoEnvaseRapidoNombre('')
+      setNuevoEnvaseRapidoPrecio('1000')
+      setMostrarCrearEnvaseRapido(false)
+      setNotification({
+        type: 'success',
+        message: `Envase "${nombre}" (${formatPrice(nuevoEnv.precio_adicional)}) creado y asignado.`,
+      })
+    } catch (err: unknown) {
+      console.error('Error al crear envase rápido:', err)
+      const msg = mensajeDeError(err, 'Error desconocido')
+      setNotification({ type: 'error', message: `No se pudo crear el envase: ${msg}` })
+    } finally {
+      setGuardandoEnvaseRapido(false)
+    }
+  }
+
+  const abrirModalCrearEnvase = () => {
+    setEnvaseEditando(null)
+    setFormEnvaseNombre('')
+    setFormEnvaseDescripcion('')
+    setFormEnvasePrecio('1000')
+    setFormEnvaseActivo(true)
+    setModalEnvaseAbierto(true)
+  }
+
+  const abrirModalEditarEnvase = (envase: Envase) => {
+    setEnvaseEditando(envase)
+    setFormEnvaseNombre(envase.nombre)
+    setFormEnvaseDescripcion(envase.descripcion || '')
+    setFormEnvasePrecio(String(Math.round(Number(envase.precio_adicional) || 0)))
+    setFormEnvaseActivo(envase.activo)
+    setModalEnvaseAbierto(true)
+  }
+
+  const handleGuardarEnvase = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const nombre = formEnvaseNombre.trim()
+    const precioNum = Number(formEnvasePrecio)
+
+    if (!nombre) {
+      setNotification({ type: 'error', message: 'El nombre o tipo de recipiente es obligatorio.' })
+      return
+    }
+    if (isNaN(precioNum) || precioNum < 0) {
+      setNotification({ type: 'error', message: 'Ingresa un precio adicional válido (mayor o igual a 0).' })
+      return
+    }
+
+    setGuardandoEnvase(true)
+    setNotification(null)
+
+    try {
+      const payload = {
+        nombre,
+        descripcion: formEnvaseDescripcion.trim() || null,
+        precio_adicional: Math.round(precioNum),
+        activo: formEnvaseActivo,
+      }
+
+      if (envaseEditando) {
+        const { error } = await db
+          .from('envases')
+          .update(payload)
+          .eq('id', envaseEditando.id)
+
+        if (error) throw error
+        setNotification({
+          type: 'success',
+          message: `✅ Envase "${nombre}" actualizado (${formatPrice(payload.precio_adicional)}).`,
+        })
+      } else {
+        const { error } = await db.from('envases').insert(payload)
+        if (error) throw error
+        setNotification({
+          type: 'success',
+          message: `✅ Envase "${nombre}" creado con adicional de ${formatPrice(payload.precio_adicional)}.`,
+        })
+      }
+
+      setModalEnvaseAbierto(false)
+      invalidateMenuCache()
+      await Promise.all([cargarEnvases(), cargarProductos()])
+    } catch (err: unknown) {
+      console.error('Error al guardar envase:', err)
+      const msg = mensajeDeError(err, 'Error desconocido')
+      setNotification({ type: 'error', message: `Error al guardar envase: ${msg}` })
+    } finally {
+      setGuardandoEnvase(false)
+    }
+  }
+
+  const handleToggleActivoEnvase = async (envase: Envase) => {
+    const nuevoEstado = !envase.activo
+    try {
+      const { error } = await db
+        .from('envases')
+        .update({ activo: nuevoEstado })
+        .eq('id', envase.id)
+
+      if (error) throw error
+      invalidateMenuCache()
+      setNotification({
+        type: 'success',
+        message: `Envase "${envase.nombre}" ${nuevoEstado ? 'activado' : 'inactivado'}.`,
+      })
+      await Promise.all([cargarEnvases(), cargarProductos()])
+    } catch (err: unknown) {
+      const msg = mensajeDeError(err, 'Error desconocido')
+      setNotification({ type: 'error', message: `No se pudo actualizar el envase: ${msg}` })
     }
   }
 
@@ -623,16 +869,19 @@ export const Inventario: React.FC = () => {
     try {
       let productoId: number
 
+      const envaseIdPayload = formPlatoEnvaseId ? Number(formPlatoEnvaseId) : null
+      const payloadProductoBase = {
+        nombre,
+        precio,
+        categoria_id,
+        disponible: formPlatoDisponible,
+        ...(migracionEnvasesPendiente ? {} : { envase_id: envaseIdPayload }),
+      }
+
       if (platoEditando) {
         productoId = platoEditando.id
-        const { error: prodError } = await supabase
-          .from('productos')
-          .update({
-            nombre,
-            precio,
-            categoria_id,
-            disponible: formPlatoDisponible,
-          })
+        const { error: prodError } = await (supabase.from('productos') as any)
+          .update(payloadProductoBase)
           .eq('id', platoEditando.id)
 
         if (prodError) {
@@ -640,14 +889,8 @@ export const Inventario: React.FC = () => {
           return
         }
       } else {
-        const { data: prodData, error: prodError } = await supabase
-          .from('productos')
-          .insert({
-            nombre,
-            precio,
-            categoria_id,
-            disponible: formPlatoDisponible,
-          })
+        const { data: prodData, error: prodError } = await (supabase.from('productos') as any)
+          .insert(payloadProductoBase)
           .select('id')
           .single()
 
@@ -710,7 +953,8 @@ export const Inventario: React.FC = () => {
       })
       alert(mensajeExito)
 
-      await Promise.all([cargarProductos(), cargarInsumos(), cargarTodasLasRecetas()])
+      invalidateMenuCache()
+      await Promise.all([cargarProductos(), cargarInsumos(), cargarEnvases(), cargarTodasLasRecetas()])
     } catch (error: any) {
       console.error('Error al guardar plato y receta:', error)
       const msg = error?.message || String(error)
@@ -719,8 +963,6 @@ export const Inventario: React.FC = () => {
       setGuardando(false)
     }
   }
-
-  const handleGuardarPlatoYReceta = handleGuardarPlato
 
   // Costo total estimado dentro del modal
   const costoTotalEstimadoModal = useMemo(() => {
@@ -753,8 +995,8 @@ export const Inventario: React.FC = () => {
   // ==========================================
   // CÁLCULOS AUDITORÍA (PESTAÑA 3)
   // ==========================================
-  const movimientosFiltrados = useMemo(() => {
-    return movimientos.filter((m) => {
+  const cumpleFiltroAuditoria = useCallback(
+    (m: MovimientoItem) => {
       if (filtroTipoAuditoria !== 'todos') {
         if (filtroTipoAuditoria === 'ajustes') {
           if (m.tipo !== 'ajuste_positivo' && m.tipo !== 'ajuste_negativo') return false
@@ -771,8 +1013,14 @@ export const Inventario: React.FC = () => {
       }
 
       return true
-    })
-  }, [movimientos, filtroTipoAuditoria, busquedaAuditoria])
+    },
+    [filtroTipoAuditoria, busquedaAuditoria]
+  )
+
+  const movimientosFiltrados = useMemo(
+    () => movimientos.filter(cumpleFiltroAuditoria),
+    [movimientos, cumpleFiltroAuditoria]
+  )
 
   const totalPerdidoMermas = useMemo(() => {
     return movimientos
@@ -791,6 +1039,177 @@ export const Inventario: React.FC = () => {
         return acc + costo * Number(m.cantidad || 0)
       }, 0)
   }, [movimientos])
+
+  // Exportación CSV / Excel contextual según la pestaña activa en Inventario
+  const handleExportarPestanaInventarioCsv = async () => {
+    const stamp = getFechaArchivoStamp()
+
+    if (activeTab === 'insumos') {
+      if (insumosFiltrados.length === 0) return
+      downloadCsvReport({
+        filename: `inventario_insumos_${stamp}.csv`,
+        headers: [
+          'ID',
+          'Insumo',
+          'Unidad',
+          'Stock Actual',
+          'Stock Mínimo',
+          'Alerta Stock',
+          'Costo Unitario (COP)',
+          'Valor en Bodega (COP)',
+          'Estado',
+        ],
+        rows: insumosFiltrados.map((ins) => {
+          const stock = Number(ins.stock_actual || 0)
+          const min = Number(ins.stock_minimo || 0)
+          const costo = Number(ins.costo_unitario || 0)
+          return [
+            ins.id,
+            ins.nombre,
+            ins.unidad,
+            stock,
+            min,
+            stock < 0 ? 'NEGATIVO' : stock <= min ? 'BAJO MÍNIMO' : 'OK',
+            costo,
+            Math.max(0, stock) * costo,
+            ins.activo ? 'ACTIVO' : 'INACTIVO',
+          ]
+        }),
+      })
+      return
+    }
+
+    if (activeTab === 'carta-recetas') {
+      if (productosFiltrados.length === 0) return
+      downloadCsvReport({
+        filename: `carta_recetas_envases_${stamp}.csv`,
+        headers: [
+          'ID Plato',
+          'Nombre del Plato',
+          'Categoría',
+          'Precio de Venta (COP)',
+          'Costo Receta Estimado (COP)',
+          'Margen (%)',
+          'Envase Para Llevar',
+          'Adicional Envase (COP)',
+          'Disponibilidad',
+          'Ingredientes Receta',
+        ],
+        rows: productosFiltrados.map((prod) => {
+          const rec = recetasPorProducto.get(prod.id) || []
+          const costoEst = rec.reduce((sum, r) => {
+            const ins = r.insumos || insumosMap.get(r.insumo_id)
+            return sum + Number(r.cantidad || 0) * Number(ins?.costo_unitario || 0)
+          }, 0)
+          const margen =
+            prod.precio > 0 ? Math.max(0, ((prod.precio - costoEst) / prod.precio) * 100) : 0
+          const catNombre =
+            prod.categorias?.nombre ||
+            categorias.find((c) => c.id === prod.categoria_id)?.nombre ||
+            'Sin categoría'
+          const env = prod.envases || (prod.envase_id ? envasesMap.get(prod.envase_id) : null)
+          const resumenRec = rec
+            .map((r) => {
+              const ins = r.insumos || insumosMap.get(r.insumo_id)
+              return `${r.cantidad} ${ins?.unidad || ''} ${ins?.nombre || ''}`.trim()
+            })
+            .join(' | ')
+
+          return [
+            prod.id,
+            prod.nombre,
+            catNombre,
+            prod.precio,
+            Math.round(costoEst),
+            rec.length > 0 ? Number(margen.toFixed(1)) : '',
+            env && env.activo !== false ? env.nombre : 'Sin envase',
+            env && env.activo !== false ? Number(env.precio_adicional || 0) : 0,
+            prod.disponible ? 'DISPONIBLE' : 'AGOTADO',
+            resumenRec,
+          ]
+        }),
+      })
+      return
+    }
+
+    if (activeTab === 'envases') {
+      if (envasesFiltrados.length === 0) return
+      downloadCsvReport({
+        filename: `catalogo_envases_para_llevar_${stamp}.csv`,
+        headers: [
+          'ID Envase',
+          'Tipo de Recipiente',
+          'Descripción',
+          'Precio Adicional (COP)',
+          'Platos Asignados',
+          'Estado',
+        ],
+        rows: envasesFiltrados.map((env) => [
+          env.id,
+          env.nombre,
+          env.descripcion || '',
+          Number(env.precio_adicional || 0),
+          conteoPlatosPorEnvase.get(env.id) || 0,
+          env.activo ? 'ACTIVO' : 'INACTIVO',
+        ]),
+      })
+      return
+    }
+
+    if (activeTab === 'auditoria') {
+      // La pantalla solo muestra los últimos 200; el reporte debe incluir el historial completo
+      let filas: MovimientoItem[]
+      try {
+        const todos = await traerTodasLasFilas<MovimientoItem>((desde, hasta) =>
+          db
+            .from('movimientos_inventario')
+            .select('id, insumo_id, tipo, cantidad, motivo, pedido_id, fecha, insumos(nombre, unidad, costo_unitario)')
+            .order('id', { ascending: true })
+            .range(desde, hasta)
+        )
+        filas = todos.filter(cumpleFiltroAuditoria).reverse()
+      } catch (err: unknown) {
+        const msg = mensajeDeError(err, 'Error desconocido')
+        setNotification({ type: 'error', message: `No se pudo exportar: ${msg}` })
+        return
+      }
+      if (filas.length === 0) {
+        setNotification({ type: 'error', message: 'No hay movimientos para exportar con ese filtro.' })
+        return
+      }
+      downloadCsvReport({
+        filename: `auditoria_movimientos_inventario_${stamp}.csv`,
+        headers: [
+          'ID Movimiento',
+          'Fecha y Hora',
+          'Insumo',
+          'Tipo',
+          'Cantidad',
+          'Unidad',
+          'Costo Unitario (COP)',
+          'Costo Total Movimiento (COP)',
+          'Motivo',
+          'Pedido ID',
+        ],
+        rows: filas.map((m) => {
+          const cant = Number(m.cantidad || 0)
+          const costoUnit = Number(m.insumos?.costo_unitario || 0)
+          return [
+            m.id,
+            m.fecha ? new Date(m.fecha).toLocaleString('es-CO') : '',
+            m.insumos?.nombre || `Insumo #${m.insumo_id}`,
+            m.tipo,
+            cant,
+            m.insumos?.unidad || 'und',
+            costoUnit,
+            Math.round(cant * costoUnit),
+            m.motivo || '',
+            m.pedido_id || '',
+          ]
+        }),
+      })
+    }
+  }
 
   if (loading) {
     return (
@@ -828,12 +1247,25 @@ export const Inventario: React.FC = () => {
             type="button"
             onClick={() => {
               void cargarInsumos()
+              void cargarEnvases()
               void cargarProductos()
               void cargarTodasLasRecetas()
+              if (activeTab === 'auditoria') {
+                void cargarMovimientos()
+              }
             }}
             className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 hover:text-white rounded-xl border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
           >
             🔄 Actualizar
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExportarPestanaInventarioCsv()}
+            className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-emerald-300 hover:text-emerald-200 rounded-xl border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+          >
+            <span>📥</span>
+            <span>Exportar CSV / Excel</span>
           </button>
 
           {isAdmin && activeTab === 'insumos' && (
@@ -853,6 +1285,16 @@ export const Inventario: React.FC = () => {
               className="min-h-[40px] px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition-all"
             >
               <span>+ Nuevo Plato</span>
+            </button>
+          )}
+
+          {isAdmin && activeTab === 'envases' && (
+            <button
+              type="button"
+              onClick={abrirModalCrearEnvase}
+              className="min-h-[40px] px-4 py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 active:scale-95 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-amber-600/30 transition-all"
+            >
+              <span>+ Nuevo Envase</span>
             </button>
           )}
         </div>
@@ -921,6 +1363,23 @@ export const Inventario: React.FC = () => {
           <span>Carta y Recetas</span>
           <span className="text-xs text-slate-300 font-bold bg-slate-700/60 px-2 py-0.5 rounded-lg">
             {productos.length}
+          </span>
+        </button>
+
+        {/* Pestaña Envases / Recipientes (Para llevar) */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('envases')}
+          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+            activeTab === 'envases'
+              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
+              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
+          }`}
+        >
+          <span>🥡</span>
+          <span>Envases (Para llevar)</span>
+          <span className="text-xs text-slate-300 font-bold bg-slate-700/60 px-2 py-0.5 rounded-lg">
+            {envasesActivos.length}
           </span>
         </button>
 
@@ -1394,6 +1853,9 @@ export const Inventario: React.FC = () => {
                   categorias.find((c) => c.id === prod.categoria_id)?.nombre ||
                   'Sin categoría'
 
+                const envaseAsignado =
+                  prod.envases || (prod.envase_id ? envasesMap.get(prod.envase_id) : null) || null
+
                 return (
                   <div
                     key={prod.id}
@@ -1474,6 +1936,23 @@ export const Inventario: React.FC = () => {
                         </div>
                       </div>
 
+                      {/* Envase por defecto para llevar */}
+                      <div className="px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-400 font-bold flex items-center gap-1.5">
+                          <span>🥡</span>
+                          <span>Para llevar:</span>
+                        </span>
+                        {envaseAsignado && envaseAsignado.activo !== false ? (
+                          <span className="font-extrabold text-amber-300 bg-amber-950/60 border border-amber-600/40 px-2 py-0.5 rounded-lg">
+                            {envaseAsignado.nombre} (+{formatPrice(Number(envaseAsignado.precio_adicional) || 0)})
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 font-semibold">
+                            Sin adicional ($0)
+                          </span>
+                        )}
+                      </div>
+
                       {/* Resumen de receta */}
                       <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60 text-xs">
                         <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
@@ -1507,6 +1986,235 @@ export const Inventario: React.FC = () => {
                   </div>
                 )
               })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* PESTAÑA ENVASES / RECIPIENTES (PARA LLEVAR) */}
+      {/* ========================================================================= */}
+      {activeTab === 'envases' && (
+        <div className="flex flex-col gap-6">
+          {migracionEnvasesPendiente && (
+            <div className="p-4 rounded-2xl bg-amber-950/60 border-2 border-amber-500/60 text-amber-200 text-xs sm:text-sm flex flex-col gap-1.5 shadow-lg">
+              <strong className="text-amber-300 text-sm">
+                ⚠️ Falta aplicar la migración SQL en Supabase
+              </strong>
+              <p>
+                Ejecuta el archivo <code className="bg-black/40 px-1.5 py-0.5 rounded font-mono">supabase/migrations/008_para_llevar_y_venta_rapida.sql</code> en el SQL Editor del proyecto Supabase para habilitar la tabla <code className="bg-black/40 px-1.5 py-0.5 rounded font-mono">envases</code> y las ventas rápidas.
+              </p>
+            </div>
+          )}
+
+          {/* Resumen de Envases */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Tipos de Recipiente Activos
+                </span>
+                <span className="p-2 bg-amber-500/10 text-amber-400 rounded-xl text-lg">🥡</span>
+              </div>
+              <span className="text-3xl font-black text-white mt-2 block">
+                {envasesActivos.length}
+              </span>
+              <span className="text-xs text-slate-400 mt-1 block">
+                Catálogo de envases sin control de stock
+              </span>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Platos con Envase Asignado
+                </span>
+                <span className="p-2 bg-emerald-500/10 text-emerald-400 rounded-xl text-lg">🍽️</span>
+              </div>
+              <span className="text-3xl font-black text-emerald-400 mt-2 block">
+                {productos.filter((p) => Boolean(p.envase_id)).length}
+              </span>
+              <span className="text-xs text-slate-400 mt-1 block">
+                De {productos.length} platos en la carta
+              </span>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Valores Configurados
+                </span>
+                <span className="p-2 bg-blue-500/10 text-blue-400 rounded-xl text-lg">💲</span>
+              </div>
+              <span className="text-xl sm:text-2xl font-black text-amber-300 mt-2 block">
+                {envasesActivos.length > 0
+                  ? `${formatPrice(
+                      Math.min(...envasesActivos.map((e) => Number(e.precio_adicional) || 0))
+                    )} – ${formatPrice(
+                      Math.max(...envasesActivos.map((e) => Number(e.precio_adicional) || 0))
+                    )}`
+                  : '$0'}
+              </span>
+              <span className="text-xs text-slate-400 mt-1 block">
+                Adicional automático al marcar &quot;Para llevar&quot;
+              </span>
+            </div>
+          </div>
+
+          {/* Buscador y Filtros de Envases */}
+          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-slate-800/60 p-3 rounded-2xl border border-slate-700/80">
+            <div className="relative flex-1">
+              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
+                🔍
+              </span>
+              <input
+                type="text"
+                value={busquedaEnvase}
+                onChange={(e) => setBusquedaEnvase(e.target.value)}
+                placeholder="Buscar tipo de recipiente (ej. Porta sopa, Bandeja icopor, Vaso...)"
+                className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFiltroEstadoEnvase('activos')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  filtroEstadoEnvase === 'activos'
+                    ? 'bg-amber-600 text-white shadow'
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
+                }`}
+              >
+                Activos ({envasesActivos.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltroEstadoEnvase('todos')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  filtroEstadoEnvase === 'todos'
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
+                }`}
+              >
+                Todos ({envases.length})
+              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setFiltroEstadoEnvase('inactivos')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    filtroEstadoEnvase === 'inactivos'
+                      ? 'bg-slate-700 text-white shadow'
+                      : 'bg-slate-900 text-slate-500 hover:text-white border border-slate-700'
+                  }`}
+                >
+                  Inactivos
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Lista / Tabla de Envases */}
+          {envasesFiltrados.length === 0 ? (
+            <div className="text-center py-16 px-4 rounded-3xl bg-slate-800/40 border border-slate-800">
+              <span className="text-5xl">🥡</span>
+              <h3 className="text-slate-200 font-bold text-lg mt-3">
+                No hay envases o recipientes registrados
+              </h3>
+              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+                Crea aquí los tipos de recipiente que usa el restaurante (por ejemplo de $1.000 o $2.000) y asígnalos por defecto a cada plato en Carta y Recetas.
+              </p>
+              {isAdmin && !migracionEnvasesPendiente && (
+                <button
+                  type="button"
+                  onClick={abrirModalCrearEnvase}
+                  className="mt-4 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl transition-all shadow"
+                >
+                  + Crear Primer Envase
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-800/80 border-b border-slate-700 text-[11px] font-black uppercase tracking-wider text-slate-400">
+                      <th className="py-3.5 px-4">Tipo de Recipiente / Envase</th>
+                      <th className="py-3.5 px-4">Descripción</th>
+                      <th className="py-3.5 px-4 text-right">Precio Adicional</th>
+                      <th className="py-3.5 px-4 text-center">Platos Asignados</th>
+                      <th className="py-3.5 px-4 text-center">Estado</th>
+                      {isAdmin && <th className="py-3.5 px-4 text-center">Acciones Admin</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 text-sm">
+                    {envasesFiltrados.map((env) => {
+                      const cantPlatos = conteoPlatosPorEnvase.get(env.id) || 0
+                      return (
+                        <tr
+                          key={env.id}
+                          className={`hover:bg-slate-800/50 transition-colors ${
+                            !env.activo ? 'opacity-55 bg-slate-950/40' : ''
+                          }`}
+                        >
+                          <td className="py-4 px-4 font-bold text-white">
+                            <div className="flex items-center gap-2">
+                              <span>🥡</span>
+                              <span>{env.nombre}</span>
+                            </div>
+                          </td>
+                          <td className="py-4 px-4 text-xs text-slate-400">
+                            {env.descripcion || '—'}
+                          </td>
+                          <td className="py-4 px-4 text-right">
+                            <span className="inline-block px-3 py-1 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-300 font-black font-mono text-base">
+                              +{formatPrice(Number(env.precio_adicional) || 0)}
+                            </span>
+                          </td>
+                          <td className="py-4 px-4 text-center">
+                            <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300">
+                              {cantPlatos} plato{cantPlatos !== 1 ? 's' : ''}
+                            </span>
+                          </td>
+                          <td className="py-4 px-4 text-center">
+                            <span
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                                env.activo
+                                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/50'
+                                  : 'bg-slate-800 text-slate-400 border-slate-700'
+                              }`}
+                            >
+                              {env.activo ? 'Activo' : 'Inactivo'}
+                            </span>
+                          </td>
+                          {isAdmin && (
+                            <td className="py-4 px-4">
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => abrirModalEditarEnvase(env)}
+                                  className="min-h-[36px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 rounded-xl border border-slate-700 text-xs font-bold transition-all flex items-center gap-1"
+                                >
+                                  <span>✏️ Editar precio</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleActivoEnvase(env)}
+                                  className="min-h-[36px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl border border-slate-700 text-xs font-semibold transition-all"
+                                >
+                                  {env.activo ? 'Inactivar' : 'Activar'}
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
@@ -2241,6 +2949,78 @@ export const Inventario: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Envase por defecto cuando el plato se pide "Para llevar" */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                      <span>🥡</span>
+                      <span>Recipiente / Envase por defecto (Para llevar)</span>
+                    </label>
+                    {!migracionEnvasesPendiente && (
+                      <button
+                        type="button"
+                        onClick={() => setMostrarCrearEnvaseRapido(!mostrarCrearEnvaseRapido)}
+                        className="text-xs font-bold text-amber-400 hover:text-amber-300 underline"
+                      >
+                        {mostrarCrearEnvaseRapido ? 'Cancelar nuevo envase' : '+ Crear tipo de envase'}
+                      </button>
+                    )}
+                  </div>
+
+                  {mostrarCrearEnvaseRapido ? (
+                    <div className="p-3 rounded-xl bg-slate-900 border border-amber-500/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 animate-in fade-in">
+                      <input
+                        type="text"
+                        value={nuevoEnvaseRapidoNombre}
+                        onChange={(e) => setNuevoEnvaseRapidoNombre(e.target.value)}
+                        placeholder="Tipo (ej. Porta sopa, Bandeja...)"
+                        className="flex-1 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none"
+                      />
+                      <div className="relative w-full sm:w-32">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">
+                          $
+                        </span>
+                        <input
+                          type="number"
+                          step="100"
+                          min="0"
+                          value={nuevoEnvaseRapidoPrecio}
+                          onChange={(e) => setNuevoEnvaseRapidoPrecio(e.target.value)}
+                          placeholder="1000"
+                          className="w-full pl-6 pr-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-amber-300 font-bold focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCrearEnvaseRapido()}
+                        disabled={guardandoEnvaseRapido || !nuevoEnvaseRapidoNombre.trim()}
+                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold disabled:bg-slate-700"
+                      >
+                        {guardandoEnvaseRapido ? 'Creando...' : 'Guardar'}
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      value={formPlatoEnvaseId}
+                      onChange={(e) => setFormPlatoEnvaseId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    >
+                      <option value="">-- Sin adicional de envase ($0) --</option>
+                      {envases
+                        .filter((e) => e.activo || String(e.id) === formPlatoEnvaseId)
+                        .map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {e.nombre} (+{formatPrice(Number(e.precio_adicional) || 0)})
+                            {!e.activo ? ' [Inactivo]' : ''}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Cuando este plato se marque &quot;Para llevar&quot; en el pedido o en la cuenta, se sumará automáticamente el valor de este recipiente.
+                  </p>
+                </div>
+
                 {/* Switch Disponible para la venta */}
                 <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-between">
                   <div>
@@ -2449,6 +3229,148 @@ export const Inventario: React.FC = () => {
                   ) : (
                     <span>💾 Guardar Plato y Receta</span>
                   )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 4: CREAR / EDITAR ENVASE / RECIPIENTE (EXCLUSIVO ADMIN) */}
+      {/* ========================================================================= */}
+      {modalEnvaseAbierto && isAdmin && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
+        >
+          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl text-slate-100 flex flex-col gap-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 bg-amber-500/20 text-amber-400 rounded-xl text-xl">🥡</span>
+                <div>
+                  <h3 className="text-lg font-black text-white">
+                    {envaseEditando ? 'Editar Recipiente / Envase' : 'Nuevo Tipo de Recipiente'}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Define el tipo de envase y el valor adicional cuando el plato es para llevar
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalEnvaseAbierto(false)}
+                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleGuardarEnvase} className="flex flex-col gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Tipo / Nombre del Recipiente <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formEnvaseNombre}
+                  onChange={(e) => setFormEnvaseNombre(e.target.value)}
+                  placeholder="Ej: Porta sopa, Porta bandeja, Envase plástico..."
+                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Descripción (Opcional)
+                </label>
+                <input
+                  type="text"
+                  value={formEnvaseDescripcion}
+                  onChange={(e) => setFormEnvaseDescripcion(e.target.value)}
+                  placeholder="Ej: Para sopas, cazuelas y sancochos / Para secos y asados..."
+                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1">
+                  Valor Adicional en Pesos (COP) <span className="text-rose-400">*</span>
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-400 font-bold">
+                    $
+                  </span>
+                  <input
+                    type="number"
+                    step="100"
+                    min="0"
+                    required
+                    value={formEnvasePrecio}
+                    onChange={(e) => setFormEnvasePrecio(e.target.value)}
+                    placeholder="1000"
+                    className="w-full pl-8 pr-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-lg font-black text-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div className="flex items-center gap-2 mt-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-slate-400">Valores rápidos:</span>
+                  {[500, 1000, 1500, 2000, 2500, 3000].map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setFormEnvasePrecio(String(val))}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
+                        Number(formEnvasePrecio) === val
+                          ? 'bg-amber-600 text-white border-amber-400'
+                          : 'bg-slate-800 text-amber-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                    >
+                      {formatPrice(val)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {envaseEditando && (
+                <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-between">
+                  <div>
+                    <span className="text-xs font-bold text-white block">Estado del Recipiente</span>
+                    <span className="text-[11px] text-slate-400">
+                      Si lo inactivas, no se cobrará en nuevos pedidos
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormEnvaseActivo(!formEnvaseActivo)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                      formEnvaseActivo ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-400'
+                    }`}
+                  >
+                    {formEnvaseActivo ? 'Activo' : 'Inactivo'}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setModalEnvaseAbierto(false)}
+                  className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoEnvase}
+                  className="min-h-[44px] px-6 py-2 bg-amber-600 hover:bg-amber-500 active:scale-95 text-white font-extrabold text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-amber-600/30 disabled:bg-slate-700"
+                >
+                  {guardandoEnvase
+                    ? 'Guardando...'
+                    : envaseEditando
+                      ? 'Guardar Cambios'
+                      : 'Crear Envase'}
                 </button>
               </div>
             </form>

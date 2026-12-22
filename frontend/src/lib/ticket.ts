@@ -8,6 +8,8 @@ export interface TicketPedido {
 export interface TicketItem {
   cantidad: number
   nota?: string | null
+  es_para_llevar?: boolean
+  envase_nombre?: string | null
   nombre?: string
   productos?: {
     nombre: string
@@ -23,6 +25,9 @@ export interface CuentaItem {
   cantidad: number
   precio_unitario?: number | null
   precio?: number | null
+  es_para_llevar?: boolean
+  envase_nombre?: string | null
+  recargo_envase?: number | null
   nombre?: string
   productos?: {
     nombre?: string
@@ -107,16 +112,42 @@ export function buildTicketXML(
     lines.push(`  <text align="center" width="1" height="1">Mesero: ${escapeXml(String(mesero))}&#10;</text>`)
   }
 
+  const todosParaLlevar =
+    items.length > 0 &&
+    items.every(
+      (it) => Boolean(it.es_para_llevar) || Boolean(it.nota && /^\s*\[PARA LLEVAR\]/i.test(it.nota))
+    )
+
+  if (todosParaLlevar) {
+    lines.push('  <text align="center" width="1" height="2" em="true">*** PEDIDO PARA LLEVAR ***&#10;</text>')
+  }
+
   lines.push('  <text align="center" width="1" height="1">------------------------------------------&#10;</text>')
   lines.push('  <feed line="1" />')
 
-  // Lista de items: casilla de verificación "[ ] " antes de cantidad y nombre, y la nota en línea aparte si existe
+  // Lista de items: casilla de verificación "[ ] " antes de cantidad y nombre, etiqueta PARA LLEVAR y nota
   for (const item of items) {
     const nombre = item.nombre || item.productos?.nombre || item.producto?.nombre || 'Producto'
-    lines.push(`  <text align="left" width="1" height="1" em="true">[ ] ${escapeXml(String(item.cantidad))}x ${escapeXml(String(nombre))}&#10;</text>`)
+    const notaRaw = item.nota ? item.nota.trim() : ''
+    const tieneTagEnNota = /^\s*\[PARA LLEVAR\]/i.test(notaRaw)
+    const paraLlevar = Boolean(item.es_para_llevar) || tieneTagEnNota
+    const notaLimpia = tieneTagEnNota
+      ? notaRaw.replace(/^\s*\[PARA LLEVAR\]\s*/i, '').trim()
+      : notaRaw
+    const sufijoLlevar = paraLlevar ? ' [PARA LLEVAR]' : ''
 
-    if (item.nota && item.nota.trim() !== '') {
-      lines.push(`  <text align="left" width="1" height="1">   * NOTA: ${escapeXml(String(item.nota.trim()))}&#10;</text>`)
+    lines.push(
+      `  <text align="left" width="1" height="1" em="true">[ ] ${escapeXml(String(item.cantidad))}x ${escapeXml(String(nombre))}${escapeXml(sufijoLlevar)}&#10;</text>`
+    )
+
+    if (paraLlevar && item.envase_nombre) {
+      lines.push(
+        `  <text align="left" width="1" height="1">   * ENVASE: ${escapeXml(String(item.envase_nombre))}&#10;</text>`
+      )
+    }
+
+    if (notaLimpia !== '') {
+      lines.push(`  <text align="left" width="1" height="1">   * NOTA: ${escapeXml(String(notaLimpia))}&#10;</text>`)
     }
   }
 
@@ -167,9 +198,19 @@ export function buildCuentaXML(
   }
 
   const grupos = new Map<string, GrupoItem>()
+  let totalEnvasesAcumulado = 0
 
   for (const it of items) {
-    const nombre = it.nombre || it.productos?.nombre || it.producto?.nombre || 'Producto'
+    const nombreBase = it.nombre || it.productos?.nombre || it.producto?.nombre || 'Producto'
+    const paraLlevar = Boolean(it.es_para_llevar)
+    const recargoEnvase = paraLlevar ? Number(it.recargo_envase || 0) : 0
+    const cantidad = Number(it.cantidad || 0)
+    totalEnvasesAcumulado += recargoEnvase * cantidad
+
+    const nombre = paraLlevar
+      ? `${nombreBase} (Para llevar${recargoEnvase > 0 ? ' +envase' : ''})`
+      : nombreBase
+
     const precioUnitario = Number(
       it.precio_unitario !== null && it.precio_unitario !== undefined
         ? it.precio_unitario
@@ -180,7 +221,6 @@ export function buildCuentaXML(
         : it.producto?.precio ?? 0
     )
     const key = `${nombre}___${precioUnitario}`
-    const cantidad = Number(it.cantidad || 0)
 
     const existente = grupos.get(key)
     if (existente) {
@@ -229,6 +269,11 @@ export function buildCuentaXML(
 
   lines.push('  <feed line="1" />')
   lines.push('  <text align="center" width="1" height="1">------------------------------------------&#10;</text>')
+  if (totalEnvasesAcumulado > 0) {
+    lines.push(
+      `  <text align="right" width="1" height="1">(Incluye envases para llevar: ${escapeXml(String(formatPesos(totalEnvasesAcumulado)))})&#10;</text>`
+    )
+  }
   lines.push(`  <text align="right" width="1" height="1">Subtotal: ${escapeXml(String(formatPesos(subtotal)))}&#10;</text>`)
   lines.push(`  <text align="right" width="1" height="1">Propina sugerida 10% (voluntaria): ${escapeXml(String(formatPesos(propinaSugerida)))}&#10;</text>`)
   lines.push('  <feed line="1" />')

@@ -14,10 +14,10 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
   onAddToCart,
   cartItems = [],
 }) => {
-  // Mapa de conteo rápido para badge en tarjeta
+  // Mapa de conteo rápido para badge en tarjeta (suma líneas en mesa + para llevar)
   const countMap = new Map<number, number>()
   cartItems.forEach((item) => {
-    countMap.set(item.producto_id, item.cantidad)
+    countMap.set(item.producto_id, (countMap.get(item.producto_id) || 0) + item.cantidad)
   })
 
   if (productos.length === 0) {

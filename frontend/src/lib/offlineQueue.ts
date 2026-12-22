@@ -5,6 +5,7 @@ export interface OrderItem {
   producto_id: number
   cantidad: number
   nota?: string | null
+  es_para_llevar?: boolean
 }
 
 export interface PedidoPendiente {

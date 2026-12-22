@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback } from 'react'
 import { useMenu } from '../hooks/useMenu'
 import { useCart } from '../hooks/useCart'
 import { useAuth } from '../context/AuthContext'
+import { mensajeDeError } from '../lib/errors'
 import { submitOrder, isCajaCerradaError } from '../lib/orders'
 import { usePendingCount } from '../lib/offlineQueue'
 
@@ -13,6 +14,7 @@ import CartBar from '../components/pedido/CartBar'
 interface TomaPedidoProps {
   mesaIdInicial?: number | string
   mesaId?: number | string
+  onVolver?: () => void
 }
 
 interface NotificationState {
@@ -23,11 +25,25 @@ interface NotificationState {
 export const TomaPedido: React.FC<TomaPedidoProps> = ({
   mesaIdInicial,
   mesaId: propMesaId,
+  onVolver,
 }) => {
   const { user } = useAuth()
   const { productos, categorias, loading, error, refetch } = useMenu()
-  const { items, addItem, removeItem, setNota, clearCart, total } = useCart(productos)
+  const {
+    items,
+    addItem,
+    removeItem,
+    setNota,
+    toggleParaLlevarItem,
+    splitOneParaLlevar,
+    setAllParaLlevar,
+    clearCart,
+    subtotalProductos,
+    totalEnvases,
+    total,
+  } = useCart(productos)
   const pendingCount = usePendingCount()
+  const [modoParaLlevarDefault, setModoParaLlevarDefault] = useState<boolean>(false)
 
   // 100% dependiente de la ruta o navegación (useParams / pathname / hash / props)
   const mesaId = useMemo<number>(() => {
@@ -90,10 +106,18 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         })
         return
       }
-      addItem(producto_id)
+      addItem(producto_id, modoParaLlevarDefault)
     },
-    [productos, addItem]
+    [productos, addItem, modoParaLlevarDefault]
   )
+
+  const handleToggleModoPedidoParaLlevar = () => {
+    const nuevoValor = !modoParaLlevarDefault
+    setModoParaLlevarDefault(nuevoValor)
+    if (items.length > 0) {
+      setAllParaLlevar(nuevoValor)
+    }
+  }
 
   // Manejo de envío a cocina
   const handleEnviarCocina = async () => {
@@ -111,16 +135,29 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
     setNotification(null)
 
     try {
-      const orderItems = items.map((item) => ({
-        producto_id: item.producto_id,
-        cantidad: item.cantidad,
-        nota: item.nota || null,
-      }))
+      const orderItems = items.map((item) => {
+        const notaBase = item.nota?.trim() || ''
+        // El trigger trg_detalle_pedido_calcular_envase intercepta '[PARA LLEVAR]',
+        // asigna el envase del plato y suma el adicional en precio_unitario en la misma transacción.
+        const notaConMarcador = item.es_para_llevar
+          ? notaBase
+            ? `[PARA LLEVAR] ${notaBase}`
+            : '[PARA LLEVAR]'
+          : notaBase || null
+
+        return {
+          producto_id: item.producto_id,
+          cantidad: item.cantidad,
+          nota: notaConMarcador,
+          es_para_llevar: Boolean(item.es_para_llevar),
+        }
+      })
 
       const res = await submitOrder(mesaId, user.id, orderItems)
 
       if (res.success) {
         clearCart()
+        setModoParaLlevarDefault(false)
         setAlertaCajaCerrada(false)
         setNotification({
           type: 'success',
@@ -147,7 +184,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         setModalCajaCerrada(true)
         setAlertaCajaCerrada(true)
       } else {
-        const message = err instanceof Error ? err.message : 'Error inesperado al enviar el pedido'
+        const message = mensajeDeError(err, 'Error inesperado al enviar el pedido')
         setNotification({
           type: 'error',
           message: `❌ ${message}`,
@@ -194,9 +231,18 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
 
   return (
     <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-4 text-left">
-      {/* Barra superior con identificación fija de la mesa (sin selector manual) y avisos offline */}
+      {/* Barra superior con identificación fija de la mesa, opción Para llevar y avisos offline */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {onVolver && (
+            <button
+              type="button"
+              onClick={onVolver}
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-400 text-xs font-bold transition-all active:scale-95"
+            >
+              ← Volver
+            </button>
+          )}
           <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
             Mesa:
           </span>
@@ -204,6 +250,22 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
             <span className="text-blue-400">🍽️</span>
             <span>Mesa #{mesaId}</span>
           </div>
+
+          {/* Botón rápido: marcar que el pedido es Para llevar (también editable por plato en el carrito) */}
+          <button
+            type="button"
+            onClick={handleToggleModoPedidoParaLlevar}
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold border transition-all flex items-center gap-2 cursor-pointer active:scale-95 ${
+              modoParaLlevarDefault
+                ? 'bg-amber-500 text-slate-950 border-amber-300 shadow-lg shadow-amber-500/20'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700 hover:border-amber-500/50'
+            }`}
+          >
+            <span>🥡</span>
+            <span>
+              {modoParaLlevarDefault ? 'Pedido Para Llevar: SÍ' : '¿Pedido para llevar?'}
+            </span>
+          </button>
         </div>
 
         {/* Indicador visible de pedidos pendientes de sincronizar */}
@@ -337,10 +399,18 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
       <CartBar
         items={items}
         productos={productos}
+        subtotalProductos={subtotalProductos}
+        totalEnvases={totalEnvases}
         total={total}
         onAddItem={addItem}
         onRemoveItem={removeItem}
         onSetNota={setNota}
+        onToggleParaLlevarItem={toggleParaLlevarItem}
+        onSplitOneParaLlevar={splitOneParaLlevar}
+        onSetAllParaLlevar={(val) => {
+          setModoParaLlevarDefault(val)
+          setAllParaLlevar(val)
+        }}
         onSubmitOrder={handleEnviarCocina}
         submitting={submitting}
       />

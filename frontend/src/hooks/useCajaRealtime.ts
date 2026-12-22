@@ -7,6 +7,8 @@ export interface PedidoItemDetalle {
   id: number
   cantidad: number
   nota?: string | null
+  es_para_llevar?: boolean
+  envase_nombre?: string | null
   impreso?: boolean
   producto_id?: number
   productos?: {
@@ -34,6 +36,8 @@ interface RawPedidoItemRow {
   producto_id: number
   cantidad: number
   nota?: string | null
+  es_para_llevar?: boolean
+  envase_nombre?: string | null
   impreso?: boolean
   ronda_id?: number | null
   productos?: {
@@ -111,13 +115,24 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
    * Reclamo atómico: UPDATE detalle_pedido SET impreso = true WHERE ronda_id = rondaId AND impreso = false encadenado con .select()
    */
   const claimAndPrint = useCallback(async (rondaId: number): Promise<boolean> => {
-    // 1. Reclamo atómico en detalle_pedido
-    const { data: filasAfectadas, error: updateError } = await db
+    // 1. Reclamo atómico en detalle_pedido (con respaldo compatible si migración 008 no está aplicada)
+    let { data: filasAfectadas, error: updateError } = await db
       .from<RawPedidoItemRow>('detalle_pedido')
       .update({ impreso: true })
       .eq('ronda_id', rondaId)
       .eq('impreso', false)
-      .select('id, producto_id, cantidad, nota, impreso, productos(nombre)')
+      .select('id, producto_id, cantidad, nota, es_para_llevar, envase_nombre, impreso, productos(nombre)')
+
+    if (updateError) {
+      const fallback = await db
+        .from<RawPedidoItemRow>('detalle_pedido')
+        .update({ impreso: true })
+        .eq('ronda_id', rondaId)
+        .eq('impreso', false)
+        .select('id, producto_id, cantidad, nota, impreso, productos(nombre)')
+      filasAfectadas = fallback.data
+      updateError = fallback.error
+    }
 
     if (updateError) {
       console.error(`Error al reclamar ronda #${rondaId} en detalle_pedido:`, updateError)
@@ -134,6 +149,8 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
       producto_id: it.producto_id,
       cantidad: it.cantidad,
       nota: it.nota,
+      es_para_llevar: Boolean(it.es_para_llevar),
+      envase_nombre: it.envase_nombre ?? null,
       impreso: true,
       productos: it.productos,
     }))
@@ -318,9 +335,18 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
 
     // 3. Consulta los detalles del pedido con productos(nombre, precio)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data: detallesData, error: detallesError } = await (supabase.from('detalle_pedido') as any)
-      .select('id, producto_id, cantidad, nota, precio_unitario, productos(id, nombre, precio)')
+    let { data: detallesData, error: detallesError } = await (supabase.from('detalle_pedido') as any)
+      .select('id, producto_id, cantidad, nota, precio_unitario, es_para_llevar, envase_nombre, recargo_envase, productos(id, nombre, precio)')
       .eq('pedido_id', pedidoId)
+
+    if (detallesError) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const fallback = await (supabase.from('detalle_pedido') as any)
+        .select('id, producto_id, cantidad, nota, precio_unitario, productos(id, nombre, precio)')
+        .eq('pedido_id', pedidoId)
+      detallesData = fallback.data
+      detallesError = fallback.error
+    }
 
     if (detallesError) {
       console.warn(`Aviso al consultar detalles de pedido #${pedidoId} para cuenta:`, detallesError)
@@ -348,6 +374,9 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
       cantidad: it.cantidad,
       nota: it.nota,
       precio_unitario: it.precio_unitario,
+      es_para_llevar: Boolean(it.es_para_llevar),
+      envase_nombre: it.envase_nombre ?? null,
+      recargo_envase: Number(it.recargo_envase ?? 0),
       productos: it.productos,
     }))
 
@@ -524,13 +553,25 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
   const cargarPedidosIniciales = useCallback(async () => {
     try {
       // 1. Cargar las últimas rondas con información completa
-      const { data: rondasData, error: rondasError } = await db
+      let { data: rondasData, error: rondasError } = await db
         .from<RondaJoinRow & { detalle_pedido?: RawPedidoItemRow[] }>('rondas')
         .select(
-          'id, numero, mesero_nombre, fecha, pedido_id, impreso, pedidos(id, mesa_id, fecha_apertura, estado, mesas(numero)), detalle_pedido(id, producto_id, cantidad, nota, impreso, productos(nombre))'
+          'id, numero, mesero_nombre, fecha, pedido_id, impreso, pedidos(id, mesa_id, fecha_apertura, estado, mesas(numero)), detalle_pedido(id, producto_id, cantidad, nota, es_para_llevar, envase_nombre, impreso, productos(nombre))'
         )
         .order('id', { ascending: false })
         .limit(20)
+
+      if (rondasError) {
+        const fallback = await db
+          .from<RondaJoinRow & { detalle_pedido?: RawPedidoItemRow[] }>('rondas')
+          .select(
+            'id, numero, mesero_nombre, fecha, pedido_id, impreso, pedidos(id, mesa_id, fecha_apertura, estado, mesas(numero)), detalle_pedido(id, producto_id, cantidad, nota, impreso, productos(nombre))'
+          )
+          .order('id', { ascending: false })
+          .limit(20)
+        rondasData = fallback.data
+        rondasError = fallback.error
+      }
 
       if (!rondasError && rondasData && rondasData.length > 0) {
         const mapped: PedidoCaja[] = rondasData.map((row) => {
@@ -539,6 +580,8 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
             producto_id: it.producto_id,
             cantidad: it.cantidad,
             nota: it.nota,
+            es_para_llevar: Boolean(it.es_para_llevar),
+            envase_nombre: it.envase_nombre ?? null,
             impreso: it.impreso,
             productos: it.productos,
           }))

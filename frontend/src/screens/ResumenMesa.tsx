@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { mensajeDeError } from '../lib/errors'
 
 export interface ResumenMesaProps {
   mesaId?: number | string
@@ -17,7 +18,38 @@ interface ItemDetalleResumen {
   nota?: string | null
   nombre: string
   precio: number
+  precio_base: number
+  recargo_envase: number
+  es_para_llevar: boolean
+  envase_nombre?: string | null
+  envase_sugerido_nombre?: string | null
+  envase_sugerido_precio: number
   ronda_numero?: number
+}
+
+interface RawDetalleItemResumen {
+  id: number
+  producto_id: number
+  cantidad: number
+  nota?: string | null
+  ronda_id?: number | null
+  precio_unitario?: number | null
+  precio_base?: number | null
+  recargo_envase?: number | null
+  es_para_llevar?: boolean | null
+  envase_nombre?: string | null
+  productos?: {
+    id: number
+    nombre: string
+    precio: number
+    envase_id?: number | null
+    envases?: {
+      id: number
+      nombre: string
+      precio_adicional: number
+      activo?: boolean
+    } | null
+  } | null
 }
 
 interface PedidoActivoRaw {
@@ -34,32 +66,9 @@ interface PedidoActivoRaw {
     numero: number
     mesero_nombre?: string | null
     fecha?: string
-    detalle_pedido?: Array<{
-      id: number
-      producto_id: number
-      cantidad: number
-      nota?: string | null
-      precio_unitario?: number | null
-      productos?: {
-        id: number
-        nombre: string
-        precio: number
-      } | null
-    }> | null
+    detalle_pedido?: RawDetalleItemResumen[] | null
   }> | null
-  detalle_pedido?: Array<{
-    id: number
-    producto_id: number
-    cantidad: number
-    nota?: string | null
-    ronda_id?: number | null
-    precio_unitario?: number | null
-    productos?: {
-      id: number
-      nombre: string
-      precio: number
-    } | null
-  }> | null
+  detalle_pedido?: RawDetalleItemResumen[] | null
 }
 
 type MetodoPagoSimple = 'efectivo' | 'nequi' | 'datafono'
@@ -173,44 +182,89 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   const [anulandoItem, setAnulandoItem] = useState<boolean>(false)
   const [errorAnularItem, setErrorAnularItem] = useState<string | null>(null)
 
+  // Estados para cambiar "Para llevar" por plato o todo el pedido
+  const [procesandoParaLlevarId, setProcesandoParaLlevarId] = useState<number | 'all' | null>(null)
+  const [itemSplitSelectorId, setItemSplitSelectorId] = useState<number | null>(null)
+
   // 2. Cargar el pedido activo de la mesa
   const cargarResumen = useCallback(async () => {
     try {
       setLoading(true)
       setError(null)
 
-      const { data, error: err } = await supabase
-        .from('pedidos')
-        .select(`
+      const queryExtendida = `
+        id,
+        mesa_id,
+        estado,
+        fecha_apertura,
+        mesas (id, numero),
+        rondas (
           id,
-          mesa_id,
-          estado,
-          fecha_apertura,
-          mesas (id, numero),
-          rondas (
-            id,
-            numero,
-            mesero_nombre,
-            fecha,
-            detalle_pedido (
-              id,
-              producto_id,
-              cantidad,
-              nota,
-              precio_unitario,
-              productos (id, nombre, precio)
-            )
-          ),
+          numero,
+          mesero_nombre,
+          fecha,
           detalle_pedido (
             id,
             producto_id,
             cantidad,
             nota,
-            ronda_id,
+            precio_unitario,
+            precio_base,
+            recargo_envase,
+            es_para_llevar,
+            envase_nombre,
+            productos (id, nombre, precio, envase_id, envases (id, nombre, precio_adicional, activo))
+          )
+        ),
+        detalle_pedido (
+          id,
+          producto_id,
+          cantidad,
+          nota,
+          ronda_id,
+          precio_unitario,
+          precio_base,
+          recargo_envase,
+          es_para_llevar,
+          envase_nombre,
+          productos (id, nombre, precio, envase_id, envases (id, nombre, precio_adicional, activo))
+        )
+      `
+
+      const queryCompat = `
+        id,
+        mesa_id,
+        estado,
+        fecha_apertura,
+        mesas (id, numero),
+        rondas (
+          id,
+          numero,
+          mesero_nombre,
+          fecha,
+          detalle_pedido (
+            id,
+            producto_id,
+            cantidad,
+            nota,
             precio_unitario,
             productos (id, nombre, precio)
           )
-        `)
+        ),
+        detalle_pedido (
+          id,
+          producto_id,
+          cantidad,
+          nota,
+          ronda_id,
+          precio_unitario,
+          productos (id, nombre, precio)
+        )
+      `
+
+      let { data, error: err } = await supabase
+        .from('pedidos')
+        .select(queryExtendida)
         .eq('mesa_id', mesaId)
         .neq('estado', 'cerrado')
         .neq('estado', 'pagado')
@@ -219,12 +273,28 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         .maybeSingle()
 
       if (err) {
+        // Respaldo compatible si la migración 008 aún no se ha ejecutado
+        const fallback = await supabase
+          .from('pedidos')
+          .select(queryCompat)
+          .eq('mesa_id', mesaId)
+          .neq('estado', 'cerrado')
+          .neq('estado', 'pagado')
+          .order('id', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+
+        data = fallback.data as typeof data
+        err = fallback.error
+      }
+
+      if (err) {
         throw err
       }
 
       setPedidoActivo((data as unknown as PedidoActivoRaw) || null)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al cargar resumen de la mesa'
+      const msg = mensajeDeError(err, 'Error al cargar resumen de la mesa')
       console.error('Error al cargar pedido activo:', msg)
       setError(msg)
     } finally {
@@ -244,26 +314,49 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
     const items: ItemDetalleResumen[] = []
     const procesadosIds = new Set<number>()
 
+    const buildItemResumen = (it: RawDetalleItemResumen, rondaNum: number): ItemDetalleResumen => {
+      const precioCatalogo = Number(it.productos?.precio ?? 0)
+      const precioEfectivo =
+        it.precio_unitario !== null && it.precio_unitario !== undefined
+          ? Number(it.precio_unitario)
+          : precioCatalogo
+      const esParaLlevar =
+        Boolean(it.es_para_llevar) || Boolean(it.nota && /^\s*\[PARA LLEVAR\]/i.test(it.nota))
+      const recargoGuardado = Number(it.recargo_envase ?? 0)
+      const precioBase =
+        it.precio_base !== null && it.precio_base !== undefined
+          ? Number(it.precio_base)
+          : Math.max(0, precioEfectivo - (esParaLlevar ? recargoGuardado : 0))
+
+      const envaseSugerido =
+        it.productos?.envases && it.productos.envases.activo !== false
+          ? it.productos.envases
+          : null
+
+      return {
+        id: it.id,
+        producto_id: it.producto_id,
+        cantidad: it.cantidad,
+        nota: it.nota,
+        nombre: it.productos?.nombre || `Producto #${it.producto_id}`,
+        precio: precioEfectivo,
+        precio_base: precioBase,
+        recargo_envase: esParaLlevar ? recargoGuardado : 0,
+        es_para_llevar: esParaLlevar,
+        envase_nombre: it.envase_nombre || envaseSugerido?.nombre || null,
+        envase_sugerido_nombre: envaseSugerido?.nombre || null,
+        envase_sugerido_precio: Number(envaseSugerido?.precio_adicional ?? 0),
+        ronda_numero: rondaNum,
+      }
+    }
+
     // Extraer desde rondas si existen
     if (pedidoActivo.rondas && pedidoActivo.rondas.length > 0) {
       for (const ronda of pedidoActivo.rondas) {
         if (ronda.detalle_pedido) {
           for (const it of ronda.detalle_pedido) {
             procesadosIds.add(it.id)
-            const precioEfectivo =
-              it.precio_unitario !== null && it.precio_unitario !== undefined
-                ? Number(it.precio_unitario)
-                : Number(it.productos?.precio ?? 0)
-
-            items.push({
-              id: it.id,
-              producto_id: it.producto_id,
-              cantidad: it.cantidad,
-              nota: it.nota,
-              nombre: it.productos?.nombre || `Producto #${it.producto_id}`,
-              precio: precioEfectivo,
-              ronda_numero: ronda.numero,
-            })
+            items.push(buildItemResumen(it, ronda.numero))
           }
         }
       }
@@ -273,20 +366,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
     if (pedidoActivo.detalle_pedido && pedidoActivo.detalle_pedido.length > 0) {
       for (const it of pedidoActivo.detalle_pedido) {
         if (!procesadosIds.has(it.id)) {
-          const precioEfectivo =
-            it.precio_unitario !== null && it.precio_unitario !== undefined
-              ? Number(it.precio_unitario)
-              : Number(it.productos?.precio ?? 0)
-
-          items.push({
-            id: it.id,
-            producto_id: it.producto_id,
-            cantidad: it.cantidad,
-            nota: it.nota,
-            nombre: it.productos?.nombre || `Producto #${it.producto_id}`,
-            precio: precioEfectivo,
-            ronda_numero: 0,
-          })
+          items.push(buildItemResumen(it, 0))
         }
       }
     }
@@ -294,10 +374,95 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
     return items
   }, [pedidoActivo])
 
-  // 4. Subtotal, Propina y Total a pagar
+  // 4. Subtotal platos, Adicional envases, Propina y Total a pagar
+  const subtotalPlatos = useMemo(() => {
+    return itemsConsolidados.reduce((acc, it) => acc + it.cantidad * it.precio_base, 0)
+  }, [itemsConsolidados])
+
+  const totalEnvases = useMemo(() => {
+    return itemsConsolidados.reduce(
+      (acc, it) => acc + (it.es_para_llevar ? it.cantidad * it.recargo_envase : 0),
+      0
+    )
+  }, [itemsConsolidados])
+
   const subtotal = useMemo(() => {
     return itemsConsolidados.reduce((acc, it) => acc + it.cantidad * it.precio, 0)
   }, [itemsConsolidados])
+
+  const todosParaLlevar = useMemo(() => {
+    return itemsConsolidados.length > 0 && itemsConsolidados.every((it) => it.es_para_llevar)
+  }, [itemsConsolidados])
+
+  // Handler: Cambiar "Para llevar" de un plato individual (o de N unidades si cantidad > 1)
+  const handleCambiarParaLlevarItem = async (
+    item: ItemDetalleResumen,
+    nuevoEstado: boolean,
+    cantidadAfectada?: number
+  ) => {
+    setProcesandoParaLlevarId(item.id)
+    setItemSplitSelectorId(null)
+    setError(null)
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error: rpcErr } = await (supabase.rpc as any)('actualizar_para_llevar_detalle', {
+        p_detalle_id: item.id,
+        p_es_para_llevar: nuevoEstado,
+        p_cantidad_afectada: cantidadAfectada ?? item.cantidad,
+      })
+
+      if (rpcErr) {
+        const msg = String(rpcErr.message || '')
+        if (msg.includes('actualizar_para_llevar_detalle')) {
+          setError(
+            'Falta aplicar la migración SQL 008_para_llevar_y_venta_rapida.sql en Supabase para activar el cobro de envases en cuenta.'
+          )
+          return
+        }
+        throw rpcErr
+      }
+
+      await cargarResumen()
+    } catch (err: unknown) {
+      const msg = mensajeDeError(err, 'No se pudo actualizar la opción para llevar')
+      setError(msg)
+    } finally {
+      setProcesandoParaLlevarId(null)
+    }
+  }
+
+  // Handler: Marcar o desmarcar TODOS los platos de la cuenta como "Para llevar"
+  const handleMarcarTodoParaLlevar = async (nuevoEstado: boolean) => {
+    if (!pedidoActivo?.id) return
+    setProcesandoParaLlevarId('all')
+    setItemSplitSelectorId(null)
+    setError(null)
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error: rpcErr } = await (supabase.rpc as any)('marcar_todo_pedido_para_llevar', {
+        p_pedido_id: pedidoActivo.id,
+        p_es_para_llevar: nuevoEstado,
+      })
+
+      if (rpcErr) {
+        const msg = String(rpcErr.message || '')
+        if (msg.includes('marcar_todo_pedido_para_llevar')) {
+          setError(
+            'Falta aplicar la migración SQL 008_para_llevar_y_venta_rapida.sql en Supabase para activar el cobro de envases en cuenta.'
+          )
+          return
+        }
+        throw rpcErr
+      }
+
+      await cargarResumen()
+    } catch (err: unknown) {
+      const msg = mensajeDeError(err, 'No se pudo actualizar todo el pedido')
+      setError(msg)
+    } finally {
+      setProcesandoParaLlevarId(null)
+    }
+  }
 
   // Propina sugerida (10%) y efectiva (recalcula si subtotal cambia)
   const propinaSugerida = useMemo(() => {
@@ -608,7 +773,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
           texto: 'Sin conexión: no se pudo enviar la cuenta',
         })
       } else {
-        const msg = err instanceof Error ? err.message : 'Error al solicitar impresión de cuenta'
+        const msg = mensajeDeError(err, 'Error al solicitar impresión de cuenta')
         setCuentaMensaje({
           tipo: 'error',
           texto: msg,
@@ -667,7 +832,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         window.location.href = '/mesas'
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error desconocido al liberar la mesa'
+      const msg = mensajeDeError(err, 'Error desconocido al liberar la mesa')
       if (msg.includes('42501')) {
         setErrorLiberar('Tu usuario no tiene permiso para liberar mesas')
       } else {
@@ -686,15 +851,18 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
     try {
       const { data, error: err } = await supabase
         .from('mesas')
-        .select('id, numero')
+        .select('id, numero, activa')
         .eq('estado', 'libre')
         .order('id', { ascending: true })
 
       if (err) throw err
 
-      const libres = (data as Array<{ id: number; numero: string | number }>) || []
-      // Filtrar la mesa actual por si acaso
-      const libresFiltradas = libres.filter((m) => Number(m.id) !== Number(mesaId))
+      const libres =
+        (data as Array<{ id: number; numero: string | number; activa?: boolean }>) || []
+      // Filtrar la mesa actual y mesas desactivadas
+      const libresFiltradas = libres.filter(
+        (m) => Number(m.id) !== Number(mesaId) && m.activa !== false
+      )
       setMesasLibres(libresFiltradas)
       if (libresFiltradas.length > 0) {
         setMesaDestinoId(libresFiltradas[0].id)
@@ -702,7 +870,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         setMesaDestinoId(null)
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al consultar mesas libres'
+      const msg = mensajeDeError(err, 'Error al consultar mesas libres')
       setErrorMoverMesa(msg)
     } finally {
       setCargandoMesasLibres(false)
@@ -744,7 +912,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
       }
     } catch (err: unknown) {
       console.error('Error al cambiar de mesa:', err)
-      const msg = err instanceof Error ? err.message : 'Error al transferir pedido a la nueva mesa'
+      const msg = mensajeDeError(err, 'Error al transferir pedido a la nueva mesa')
       setErrorMoverMesa(msg)
     } finally {
       setMoviendoMesa(false)
@@ -791,7 +959,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
       await cargarResumen()
     } catch (err: unknown) {
       console.error('Error al anular producto:', err)
-      const msg = err instanceof Error ? err.message : 'Error al anular el producto del pedido'
+      const msg = mensajeDeError(err, 'Error al anular el producto del pedido')
       setErrorAnularItem(msg)
     } finally {
       setAnulandoItem(false)
@@ -906,72 +1074,206 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         <>
           {/* Lista de productos consumidos detallados */}
           <div className="bg-slate-800/80 rounded-2xl border border-slate-700 overflow-hidden shadow-lg">
-            <div className="px-5 py-3.5 bg-slate-800 border-b border-slate-700 flex justify-between items-center">
-              <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                Detalle del Consumo
-              </span>
-              <span className="text-xs font-mono text-slate-400">
-                {itemsConsolidados.length} producto{itemsConsolidados.length !== 1 ? 's' : ''}
-              </span>
+            <div className="px-5 py-3.5 bg-slate-800 border-b border-slate-700 flex justify-between items-center gap-2 flex-wrap">
+              <div>
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                  Detalle del Consumo ({itemsConsolidados.length} línea{itemsConsolidados.length !== 1 ? 's' : ''})
+                </span>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Marca por plato (o todos) si es para llevar para sumar el recipiente correspondiente
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={procesandoParaLlevarId !== null || procesandoCobro}
+                onClick={() => void handleMarcarTodoParaLlevar(!todosParaLlevar)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50 ${
+                  todosParaLlevar
+                    ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                    : 'bg-slate-900 hover:bg-slate-700 text-amber-300 border-amber-500/40'
+                }`}
+              >
+                <span>🥡</span>
+                <span>
+                  {procesandoParaLlevarId === 'all'
+                    ? 'Actualizando...'
+                    : todosParaLlevar
+                      ? 'Pasar todos a mesa'
+                      : 'Todos para llevar'}
+                </span>
+              </button>
             </div>
 
-            <div className="divide-y divide-slate-700/60 max-h-[360px] overflow-y-auto">
-              {itemsConsolidados.map((item) => (
-                <div
-                  key={item.id}
-                  className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-700/30 transition-all"
-                >
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-black text-white text-base">{item.cantidad}x</span>
-                      <span className="font-semibold text-slate-200 text-sm">{item.nombre}</span>
-                      {item.ronda_numero !== undefined && item.ronda_numero > 0 && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
-                          Ronda #{item.ronda_numero}
+            <div className="divide-y divide-slate-700/60 max-h-[420px] overflow-y-auto">
+              {itemsConsolidados.map((item) => {
+                const estaProcesandoEste =
+                  procesandoParaLlevarId === item.id || procesandoParaLlevarId === 'all'
+                const mostrandoSplit = itemSplitSelectorId === item.id
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`px-5 py-3.5 flex flex-col gap-2 transition-all ${
+                      item.es_para_llevar
+                        ? 'bg-amber-950/20 hover:bg-amber-950/30'
+                        : 'hover:bg-slate-700/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-4 flex-wrap sm:flex-nowrap">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-black text-white text-base">{item.cantidad}x</span>
+                          <span className="font-semibold text-slate-200 text-sm">{item.nombre}</span>
+                          {item.ronda_numero !== undefined && item.ronda_numero > 0 && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800">
+                              Ronda #{item.ronda_numero}
+                            </span>
+                          )}
+                          {item.es_para_llevar && (
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                              🥡 PARA LLEVAR
+                              {item.envase_nombre ? ` • ${item.envase_nombre}` : ''}
+                            </span>
+                          )}
+                        </div>
+                        {item.es_para_llevar && item.recargo_envase > 0 && (
+                          <p className="text-[11px] text-amber-300/90 pl-6 mt-0.5 font-semibold">
+                            Plato {formatCOP(item.precio_base)} + Envase{' '}
+                            {item.envase_nombre ? `(${item.envase_nombre}) ` : ''}
+                            {formatCOP(item.recargo_envase)} c/u
+                          </p>
+                        )}
+                        {item.nota && (
+                          <p className="text-xs text-amber-300 italic pl-6 mt-0.5">* {item.nota}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2.5 flex-wrap justify-end">
+                        {/* Botón Por Plato: Para llevar */}
+                        <button
+                          type="button"
+                          disabled={estaProcesandoEste || procesandoCobro}
+                          onClick={() => {
+                            if (item.cantidad > 1) {
+                              setItemSplitSelectorId(mostrandoSplit ? null : item.id)
+                            } else {
+                              void handleCambiarParaLlevarItem(item, !item.es_para_llevar)
+                            }
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all active:scale-95 cursor-pointer flex items-center gap-1.5 disabled:opacity-50 ${
+                            item.es_para_llevar
+                              ? 'bg-amber-500 text-slate-950 border-amber-300 shadow'
+                              : 'bg-slate-900 hover:bg-slate-700 text-slate-300 hover:text-amber-300 border-slate-700 hover:border-amber-500/50'
+                          }`}
+                        >
+                          <span>🥡</span>
+                          <span>
+                            {estaProcesandoEste
+                              ? '...'
+                              : item.es_para_llevar
+                                ? 'Para llevar ✓'
+                                : 'Para llevar'}
+                          </span>
+                          {!item.es_para_llevar && item.envase_sugerido_precio > 0 && (
+                            <span className="text-[11px] text-amber-400 font-mono">
+                              (+{formatCOP(item.envase_sugerido_precio)})
+                            </span>
+                          )}
+                        </button>
+
+                        <div className="text-right min-w-[90px]">
+                          <span className="font-bold font-mono text-white text-base block">
+                            {formatCOP(item.cantidad * item.precio)}
+                          </span>
+                          <p className="text-[11px] text-slate-400 font-mono">
+                            ({formatCOP(item.precio)} c/u)
+                          </p>
+                        </div>
+
+                        {/* Botón Anular Ítem: visible solo para admin o cajero */}
+                        {puedeAnularItem && (
+                          <button
+                            type="button"
+                            onClick={() => handleIniciarAnularItem(item)}
+                            disabled={procesandoCobro || anulandoItem}
+                            title="Anular este producto del pedido"
+                            className="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-950/50 border border-slate-700/60 hover:border-rose-700/60 transition-all active:scale-95 cursor-pointer text-xs font-bold flex items-center gap-1.5"
+                          >
+                            <span className="text-sm">🗑️</span>
+                            <span className="hidden sm:inline">Anular</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Selector rápido cuando la línea tiene más de 1 unidad (ej. 3x Bandeja y solo 1 es para llevar) */}
+                    {mostrandoSplit && item.cantidad > 1 && (
+                      <div className="ml-0 sm:ml-6 p-2.5 rounded-xl bg-slate-900 border border-amber-500/40 flex items-center justify-between gap-2 flex-wrap animate-in fade-in">
+                        <span className="text-xs font-bold text-amber-200">
+                          {item.es_para_llevar
+                            ? `¿Cuántos de los ${item.cantidad} pasar a comer en mesa?`
+                            : `¿Cuántos de los ${item.cantidad} son para llevar?`}
                         </span>
-                      )}
-                    </div>
-                    {item.nota && (
-                      <p className="text-xs text-amber-300 italic pl-6 mt-0.5">* {item.nota}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {Array.from({ length: item.cantidad }, (_, idx) => idx + 1).map((cant) => (
+                            <button
+                              key={cant}
+                              type="button"
+                              onClick={() =>
+                                void handleCambiarParaLlevarItem(item, !item.es_para_llevar, cant)
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-black transition-all cursor-pointer"
+                            >
+                              {cant === item.cantidad ? `Todos (${cant})` : `${cant}`}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setItemSplitSelectorId(null)}
+                            className="px-2 py-1 rounded-lg bg-slate-800 text-slate-400 hover:text-white text-xs font-bold"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="text-right">
-                      <span className="font-bold font-mono text-white text-base block">
-                        {formatCOP(item.cantidad * item.precio)}
-                      </span>
-                      <p className="text-[11px] text-slate-400 font-mono">
-                        ({formatCOP(item.precio)} c/u)
-                      </p>
-                    </div>
-
-                    {/* Botón Anular Ítem: visible solo para admin o cajero */}
-                    {puedeAnularItem && (
-                      <button
-                        type="button"
-                        onClick={() => handleIniciarAnularItem(item)}
-                        disabled={procesandoCobro || anulandoItem}
-                        title="Anular este producto del pedido"
-                        className="px-2.5 py-1.5 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-950/50 border border-slate-700/60 hover:border-rose-700/60 transition-all active:scale-95 cursor-pointer text-xs font-bold flex items-center gap-1.5"
-                      >
-                        <span className="text-sm">🗑️</span>
-                        <span className="hidden sm:inline">Anular</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 
-          {/* DESGLOSE: SUBTOAL, PROPINA VOLUNTARIA Y TOTAL A PAGAR */}
+          {/* DESGLOSE: SUBTOTAL, ENVASES, PROPINA VOLUNTARIA Y TOTAL A PAGAR */}
           <div className="bg-slate-800/90 rounded-2xl border border-slate-700 p-5 sm:p-6 flex flex-col gap-3.5 shadow-xl">
-            {/* Subtotal */}
-            <div className="flex justify-between items-center text-slate-300 text-sm sm:text-base">
-              <span>Subtotal de productos:</span>
-              <strong className="font-mono text-white text-lg">{formatCOP(subtotal)}</strong>
-            </div>
+            {totalEnvases > 0 ? (
+              <>
+                <div className="flex justify-between items-center text-slate-300 text-sm">
+                  <span>Subtotal de platos:</span>
+                  <strong className="font-mono text-slate-100 text-base">
+                    {formatCOP(subtotalPlatos)}
+                  </strong>
+                </div>
+                <div className="flex justify-between items-center text-amber-300 text-sm">
+                  <span className="flex items-center gap-1.5 font-semibold">
+                    <span>🥡</span>
+                    <span>Adicional envases para llevar:</span>
+                  </span>
+                  <strong className="font-mono text-amber-300 text-base">
+                    +{formatCOP(totalEnvases)}
+                  </strong>
+                </div>
+                <div className="flex justify-between items-center text-slate-200 text-sm sm:text-base pt-2 border-t border-slate-700/70">
+                  <span className="font-bold">Subtotal cuenta (platos + envases):</span>
+                  <strong className="font-mono text-white text-lg">{formatCOP(subtotal)}</strong>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between items-center text-slate-300 text-sm sm:text-base">
+                <span>Subtotal de productos:</span>
+                <strong className="font-mono text-white text-lg">{formatCOP(subtotal)}</strong>
+              </div>
+            )}
 
             {/* Fila de Propina voluntaria con input interactivo y botones rápidos */}
             <div className="py-3 px-4 rounded-xl bg-slate-900/80 border border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

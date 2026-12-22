@@ -24,8 +24,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     supabase.auth
       .getSession()
       .then(({ data: { session } }) => {
-        setSession(session)
         const currentUser = session?.user ?? null
+        if (currentUser?.app_metadata?.activo === false) {
+          void supabase.auth.signOut()
+          setSession(null)
+          setUser(null)
+          setRole(null)
+          setLoading(false)
+          return
+        }
+        setSession(session)
         setUser(currentUser)
         setRole((currentUser?.app_metadata?.role as string) ?? null)
         setLoading(false)
@@ -39,8 +47,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
       const currentUser = session?.user ?? null
+      if (currentUser?.app_metadata?.activo === false) {
+        void supabase.auth.signOut()
+        setSession(null)
+        setUser(null)
+        setRole(null)
+        setLoading(false)
+        return
+      }
+      setSession(session)
       setUser(currentUser)
       setRole((currentUser?.app_metadata?.role as string) ?? null)
       setLoading(false)
