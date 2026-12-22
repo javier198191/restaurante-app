@@ -1,3 +1,4 @@
+import { servicioSugerido } from './formato'
 export interface TicketPedido {
   id: number | string
   fecha_apertura?: string
@@ -238,7 +239,7 @@ export function buildCuentaXML(
   }
 
   const subtotal = Array.from(grupos.values()).reduce((acc, g) => acc + g.totalLinea, 0)
-  const propinaSugerida = Math.round(subtotal * 0.1)
+  const propinaSugerida = servicioSugerido(subtotal)
   const totalConPropina = subtotal + propinaSugerida
 
   const meseroNombre = mesero || pedido.mesero
@@ -286,7 +287,7 @@ export function buildCuentaXML(
     )
   }
   lines.push(`  <text align="right" width="1" height="1">Subtotal: ${escapeXml(String(formatPesos(subtotal)))}&#10;</text>`)
-  lines.push(`  <text align="right" width="1" height="1">Propina sugerida 10% (voluntaria): ${escapeXml(String(formatPesos(propinaSugerida)))}&#10;</text>`)
+  lines.push(`  <text align="right" width="1" height="1">Propina sugerida (voluntaria): ${escapeXml(String(formatPesos(propinaSugerida)))}&#10;</text>`)
   lines.push('  <feed line="1" />')
   lines.push(`  <text align="right" width="1" height="1" em="true">Total con propina sugerida: ${escapeXml(String(formatPesos(totalConPropina)))}&#10;</text>`)
   lines.push('  <feed line="1" />')

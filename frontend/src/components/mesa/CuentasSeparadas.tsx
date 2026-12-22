@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 import { mensajeDeError } from '../../lib/errors'
 import Dialogo from '../ui/Dialogo'
 import { avisoError, avisoOk, botonMetodo, botonOpcion, iconoMetodo, marcaNota, botonPeligro, botonPrincipal, botonSecundario, campo } from '../../lib/estilos'
-import { formatCOP } from '../../lib/formato'
+import { formatCOP, servicioSugerido } from '../../lib/formato'
 import { supabase } from '../../lib/supabase'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -42,9 +42,8 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
   const { role } = useAuth()
   const [elegidos, setElegidos] = useState<Record<number, number>>({})
   const [nombre, setNombre] = useState('')
-  const [servicio, setServicio] = useState<number | null>(null) // null = 10% sugerido
+  const [servicio, setServicio] = useState<number | null>(null) // null = el sugerido
   const [metodo, setMetodo] = useState<string>('efectivo')
-  const [recibido, setRecibido] = useState('')
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -58,10 +57,9 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
 
   const subtotal = pendientes.reduce((acc, i) => acc + i.van * i.precio, 0)
   const falta = pendientes.reduce((acc, i) => acc + i.quedan * i.precio, 0)
-  const propina = Math.min(servicio ?? Math.round(subtotal * 0.1), subtotal)
+  const propina = Math.min(servicio ?? servicioSugerido(subtotal), subtotal)
   const total = subtotal + propina
   const esLaUltima = subtotal > 0 && pendientes.every((i) => i.van === i.quedan)
-  const cambio = Number(recibido) - total
   const nombreFinal = nombre.trim() || `Persona ${subcuentas.length + 1}`
 
   const poner = (id: number, van: number) => setElegidos((prev) => ({ ...prev, [id]: van }))
@@ -87,11 +85,10 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
         onMesaCerrada(total, metodo)
         return
       }
-      setAviso(`${nombreFinal} pagó ${formatCOP(total)}.${metodo === 'efectivo' && cambio > 0 ? ` Cambio: ${formatCOP(cambio)}.` : ''}`)
+      setAviso(`${nombreFinal} pagó ${formatCOP(total)}.`)
       setElegidos({})
       setNombre('')
       setServicio(null)
-      setRecibido('')
       await onCambio()
     } catch (err: unknown) {
       setError(mensajeDeError(err, 'No se pudo cobrar esta cuenta'))
@@ -128,7 +125,7 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
       )}
       <button
         type="button"
-        disabled={subtotal <= 0 || ocupado || (metodo === 'efectivo' && recibido !== '' && cambio < 0)}
+        disabled={subtotal <= 0 || ocupado}
         onClick={() => void cobrar()}
         className={botonPrincipal}
       >
@@ -217,16 +214,6 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
                 </button>
               ))}
             </div>
-            {metodo === 'efectivo' && (
-              <div className="mt-2 flex items-center gap-3">
-                <input type="number" inputMode="numeric" min="0" aria-label="Efectivo recibido" placeholder="Recibe (opcional)" value={recibido} onChange={(e) => setRecibido(e.target.value)} className={campo} />
-                {recibido !== '' && (
-                  <span className={`text-nombre font-bold whitespace-nowrap ${cambio < 0 ? 'text-red-800' : 'text-emerald-800'}`}>
-                    {cambio < 0 ? `Faltan ${formatCOP(-cambio)}` : `Cambio ${formatCOP(cambio)}`}
-                  </span>
-                )}
-              </div>
-            )}
           </fieldset>
         </>
       )}

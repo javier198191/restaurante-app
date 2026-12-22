@@ -55,7 +55,7 @@ Cada rol ve solo lo que usa. Lo que no puede hacer no se muestra, ni siquiera de
 - Texto normal 18 px; nombres de plato y mesa 20 px o más; totales 32 px o más. Nada por debajo de 16 px.
 - Nada depende de pasar el mouse, doble toque, mantener presionado o deslizar.
 - Todo botón responde al toque al instante. Mientras guarda, dice lo que hace ("Cobrando...") y no se puede tocar dos veces.
-- Los campos de dinero abren teclado numérico. Los valores frecuentes son botones (10%, billetes, "Exacto").
+- Los campos de dinero abren teclado numérico. Los valores frecuentes son botones (10%, sin servicio).
 
 ## 4. Color: cada uno significa una sola cosa
 
@@ -98,6 +98,8 @@ El color es para entender sin leer: todo lo importante lleva el suyo. Los valore
 - La misma acción se llama igual en todas partes.
 - Prohibido en pantalla: ids internos, "stock", "RPC", "sync", "pax" o nombres técnicos. Se muestra el número de la mesa, nunca su id.
 - Los errores dicen qué pasó y qué hacer: "No hay internet. El pedido quedó guardado y se enviará solo."
+- El servicio voluntario sugerido es el 10% redondeado hacia abajo a miles (`servicioSugerido`): $ 10.800 queda en $ 10.000.
+- No preguntar con qué billetes paga el cliente ni calcular el vuelto: a la caja entra lo mismo.
 - Dinero sin decimales: `$ 81.000` (usar `formatCOP` de `lib/formato.ts`).
 
 ## 7. Rapidez y errores

@@ -9,6 +9,7 @@ import {
   botonPrincipal, botonSecundario, campo, panel,
   botonMetodo, cantidadPlato, dinero, iconoMetodo, marcaNota, marcaParaLlevar,
 } from '../lib/estilos'
+import { servicioSugerido } from '../lib/formato'
 
 export interface ResumenMesaProps {
   mesaId?: number | string
@@ -146,7 +147,6 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   // Estados del modal de cobro
   const [modalPagoOpen, setModalPagoOpen] = useState<boolean>(false)
   const [tipoCobro, setTipoCobro] = useState<TipoCobro>('efectivo')
-  const [efectivoRecibido, setEfectivoRecibido] = useState<string>('')
   const [filasMixtas, setFilasMixtas] = useState<FilaPagoMixto[]>([
     { id: '1', metodo: 'efectivo', monto: '' },
     { id: '2', metodo: 'nequi', monto: '' },
@@ -159,7 +159,6 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   const [procesandoCobro, setProcesandoCobro] = useState<boolean>(false)
   const [exitoModalData, setExitoModalData] = useState<{
     totalCobrado: number
-    cambioADevolver: number
     metodo: string
   } | null>(null)
 
@@ -501,9 +500,9 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
     }
   }
 
-  // Propina sugerida (10%) y efectiva (recalcula si subtotal cambia)
+  // Propina sugerida (10% redondeado hacia abajo) y efectiva (recalcula si subtotal cambia)
   const propinaSugerida = useMemo(() => {
-    return Math.round(subtotal * 0.1)
+    return servicioSugerido(subtotal)
   }, [subtotal])
 
   const propina = useMemo(() => {
@@ -552,7 +551,6 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   // Abrir modal de cobro (usando totalAPagar)
   const handleAbrirModalPago = () => {
     setTipoCobro('efectivo')
-    setEfectivoRecibido(totalAPagar > 0 ? String(totalAPagar) : '')
     setFilasMixtas([
       { id: '1', metodo: 'efectivo', monto: '' },
       { id: '2', metodo: 'nequi', monto: '' },
@@ -570,17 +568,10 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
     return totalAPagar - sumaMixta
   }, [totalAPagar, sumaMixta])
 
-  // Cálculos para efectivo (usando totalAPagar)
-  const recibidoNum = Number(efectivoRecibido) || 0
-  const cambioEfectivo = recibidoNum - totalAPagar
-
   // Validación para habilitar el paso a confirmación
   const esValidoParaContinuar = useMemo(() => {
     if (totalAPagar <= 0 || propinaMayorAlSubtotal) return false
-    if (tipoCobro === 'efectivo') {
-      return recibidoNum >= totalAPagar
-    }
-    if (tipoCobro === 'nequi' || tipoCobro === 'datafono') {
+    if (tipoCobro === 'efectivo' || tipoCobro === 'nequi' || tipoCobro === 'datafono') {
       return true
     }
     if (tipoCobro === 'mixto') {
@@ -592,7 +583,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
       return todosValidos && sumaMixta === totalAPagar
     }
     return false
-  }, [totalAPagar, propinaMayorAlSubtotal, tipoCobro, recibidoNum, filasMixtas, sumaMixta])
+  }, [totalAPagar, propinaMayorAlSubtotal, tipoCobro, filasMixtas, sumaMixta])
 
   // Construir arreglo de pagos según la opción seleccionada
   const construirPagos = useCallback((): PagoItem[] => {
@@ -691,10 +682,8 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
       }
 
       // Éxito en el cobro
-      const cambioCalculado = tipoCobro === 'efectivo' ? Math.max(0, cambioEfectivo) : 0
       setExitoModalData({
         totalCobrado: totalAPagar,
-        cambioADevolver: cambioCalculado,
         metodo: tipoCobro,
       })
 
@@ -1217,7 +1206,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
           onCerrar={() => setSepararOpen(false)}
           onMesaCerrada={(totalCobrado, metodo) => {
             setSepararOpen(false)
-            setExitoModalData({ totalCobrado, cambioADevolver: 0, metodo })
+            setExitoModalData({ totalCobrado, metodo })
             void cargarResumen()
           }}
         />
@@ -1260,31 +1249,6 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
               ))}
             </div>
           </fieldset>
-
-          {tipoCobro === 'efectivo' && (
-            <>
-              <fieldset>
-                <legend className="mb-2 text-cuerpo font-bold">¿Con cuánto paga?</legend>
-                <div className="grid grid-cols-3 gap-2">
-                  <button type="button" onClick={() => setEfectivoRecibido(String(totalAPagar))} className={`${botonOpcion(recibidoNum === totalAPagar)} !px-2`}>
-                    Exacto
-                  </button>
-                  {[20000, 50000, 100000, 200000]
-                    .filter((b) => b > totalAPagar)
-                    .map((b) => (
-                      <button key={b} type="button" onClick={() => setEfectivoRecibido(String(b))} className={`${botonOpcion(recibidoNum === b)} !px-2`}>
-                        {formatCOP(b)}
-                      </button>
-                    ))}
-                </div>
-                <input type="number" inputMode="numeric" min="0" step="1" aria-label="Efectivo recibido" value={efectivoRecibido} onChange={(e) => setEfectivoRecibido(e.target.value)} className={`${campo} mt-2 !text-nombre font-bold`} />
-              </fieldset>
-              <p className={`flex items-baseline justify-between gap-2 ${cambioEfectivo >= 0 ? avisoOk : avisoError}`}>
-                <span className="text-nombre">{cambioEfectivo >= 0 ? 'Cambio' : 'Faltan'}</span>
-                <span className="text-total">{formatCOP(Math.abs(cambioEfectivo))}</span>
-              </p>
-            </>
-          )}
 
           {tipoCobro === 'mixto' && (
             <div className="flex flex-col gap-2">
@@ -1329,12 +1293,6 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
             <span>Pagó</span>
             <span>{formatCOP(exitoModalData.totalCobrado)}</span>
           </p>
-          {exitoModalData.cambioADevolver > 0 && (
-            <p className={`${avisoOk} flex items-baseline justify-between`}>
-              <span className="text-nombre">Devuelve</span>
-              <span className="text-total">{formatCOP(exitoModalData.cambioADevolver)}</span>
-            </p>
-          )}
         </Dialogo>
       )}
 
