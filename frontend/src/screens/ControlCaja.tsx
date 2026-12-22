@@ -634,8 +634,6 @@ const ControlCaja: React.FC = () => {
         detalles: res,
       })
       setModalCerrarOpen(false)
-      // El turno ya quedó cerrado: si el Excel falla, se puede volver a descargar
-      void handleDescargarExcelTurno(turnoId)
     } catch (err: unknown) {
       setErrorMsg(procesarError(err))
     } finally {
