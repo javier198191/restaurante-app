@@ -22,20 +22,14 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
 
   if (productos.length === 0) {
     return (
-      <div className="w-full flex flex-col items-center justify-center py-16 px-4 text-center">
-        <span className="text-4xl mb-3">🔍</span>
-        <p className="text-lg font-medium text-slate-300">
-          No se encontraron productos disponibles
-        </p>
-        <p className="text-sm text-slate-500 mt-1">
-          Prueba cambiando la categoría o los términos de búsqueda
-        </p>
-      </div>
+      <p className="py-16 text-center text-nombre font-bold text-slate-900">
+        No hay platos con ese nombre. Toca "Todos" o borra la búsqueda.
+      </p>
     )
   }
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-3 pb-28">
+    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 gap-2 pb-32 lg:pb-4">
       {productos.map((producto) => (
         <ProductCard
           key={producto.id}

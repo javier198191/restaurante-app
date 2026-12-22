@@ -1,4 +1,4 @@
-import { useReducer, useMemo, useCallback } from 'react'
+import { useReducer, useMemo, useCallback, useEffect } from 'react'
 import type { Producto } from '../types/database'
 
 export interface CartItem {
@@ -93,6 +93,21 @@ function cartReducer(state: CartItem[], action: CartAction): CartItem[] {
   }
 }
 
+/** El pedido sin enviar de cada mesa se guarda en el equipo para no perderlo al salir de la pantalla. */
+const claveCarrito = (mesaId: number) => `carrito:${mesaId}`
+
+function leerCarrito(mesaId?: number): CartItem[] {
+  if (mesaId === undefined) return []
+  try {
+    const guardado = JSON.parse(sessionStorage.getItem(claveCarrito(mesaId)) ?? '[]')
+    return Array.isArray(guardado) ? guardado : []
+  } catch {
+    return []
+  }
+}
+
+export const hayPedidoSinEnviar = (mesaId: number): boolean => leerCarrito(mesaId).length > 0
+
 export function getRecargoEnvaseProducto(prod?: Producto | null): number {
   if (!prod || !prod.envases || prod.envases.activo === false) return 0
   return Math.max(0, Number(prod.envases.precio_adicional) || 0)
@@ -112,8 +127,18 @@ export interface UseCartResult {
   total: number
 }
 
-export function useCart(productos?: Producto[]): UseCartResult {
-  const [items, dispatch] = useReducer(cartReducer, [])
+export function useCart(productos?: Producto[], mesaId?: number): UseCartResult {
+  const [items, dispatch] = useReducer(cartReducer, mesaId, leerCarrito)
+
+  useEffect(() => {
+    if (mesaId === undefined) return
+    try {
+      if (items.length > 0) sessionStorage.setItem(claveCarrito(mesaId), JSON.stringify(items))
+      else sessionStorage.removeItem(claveCarrito(mesaId))
+    } catch {
+      // Sin espacio: el pedido queda solo en memoria
+    }
+  }, [items, mesaId])
 
   const addItem = useCallback((producto_id: number, es_para_llevar = false, opciones: string[] = []) => {
     dispatch({ type: 'ADD_ITEM', producto_id, es_para_llevar, opciones })

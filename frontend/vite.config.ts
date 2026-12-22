@@ -29,7 +29,7 @@ export default defineConfig({
       },
       // Solo se guarda la interfaz. Los datos de Supabase nunca se cachean aquí.
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: '/index.html',
         cleanupOutdatedCaches: true,
       },

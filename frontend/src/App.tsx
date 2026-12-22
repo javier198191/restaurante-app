@@ -13,6 +13,7 @@ import Inventario from './screens/Inventario'
 import Personal from './screens/Personal'
 import PanelDueno from './screens/PanelDueno'
 import Ajustes from './screens/Ajustes'
+import { botonSecundario } from './lib/estilos'
 
 const SECCIONES = {
   panel: { icono: '📊', texto: 'Panel' },
@@ -50,14 +51,7 @@ function MainContent() {
   }, [])
 
   if (loading) {
-    return (
-      <div className="flex justify-center items-center min-h-screen bg-slate-900 text-slate-100">
-        <div className="text-center">
-          <div className="w-10 h-10 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-lg font-medium">Cargando...</p>
-        </div>
-      </div>
-    )
+    return <p className="py-24 text-center text-nombre font-bold text-slate-900">Cargando...</p>
   }
 
   if (!user) return <Login />
@@ -66,8 +60,10 @@ function MainContent() {
   const puedeImprimir = secciones.includes('caja')
   const vista: Vista = vistaElegida ?? (role === 'cajero' ? 'caja' : secciones[0])
   const seccionActual: Seccion = vista === 'tomar-pedido' || vista === 'resumen' ? 'mapa' : vista
-  // Al tomar un pedido en el celular se quita todo lo demás de la pantalla
-  const enfocado = vista === 'tomar-pedido'
+  // Al atender una mesa en el celular se quita todo lo demás de la pantalla
+  const enfocado = vista === 'tomar-pedido' || vista === 'resumen'
+  // Mesas, pedido y cuenta ya usan el diseño claro; las demás pantallas siguen oscuras
+  const clara = vista === 'mapa' || enfocado
 
   const enBarra = secciones.length > 5 ? secciones.slice(0, 4) : secciones
   const enMas = secciones.slice(enBarra.length)
@@ -78,15 +74,18 @@ function MainContent() {
     window.scrollTo(0, 0)
   }
 
+  const item = (activa: boolean) =>
+    activa ? 'bg-blue-800 text-white' : 'bg-white text-slate-900'
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 font-sans flex flex-col">
-      <header className={`${enfocado ? 'hidden lg:flex' : 'flex'} items-center justify-between gap-3 bg-slate-800 border-b border-slate-700 px-3 sm:px-4 h-16 lg:sticky lg:top-0 z-30`}>
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+      <header className={`${enfocado ? 'hidden lg:flex' : 'flex'} items-center justify-between gap-3 bg-white border-b border-slate-300 px-3 sm:px-4 h-[72px] lg:sticky lg:top-0 z-30`}>
         <div className="flex items-center gap-2 min-w-0">
           {marca.logo && <img src={marca.logo} alt="" className="h-10 max-w-[90px] object-contain" />}
-          <div className="min-w-0 text-left leading-tight">
-            <strong className="block text-white truncate">{marca.nombre}</strong>
-            <span className="block text-xs text-slate-300 truncate max-w-[45vw] lg:max-w-[180px]">
-              {(user.user_metadata?.nombre as string) || user.email} · {role || 'mesero'}
+          <div className="min-w-0 text-left">
+            <strong className="block truncate text-cuerpo font-extrabold">{marca.nombre}</strong>
+            <span className="block truncate max-w-[55vw] lg:max-w-[200px] text-min">
+              {(user.user_metadata?.nombre as string) || user.email}
             </span>
           </div>
         </div>
@@ -99,7 +98,7 @@ function MainContent() {
                 type="button"
                 aria-current={seccionActual === s ? 'page' : undefined}
                 onClick={() => ir(s)}
-                className={`min-h-[44px] px-3 rounded-xl text-sm font-bold ${seccionActual === s ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-slate-700'}`}
+                className={`min-h-[48px] px-3 rounded-xl text-min font-bold ${item(seccionActual === s)}`}
               >
                 <span aria-hidden="true">{SECCIONES[s].icono}</span> {SECCIONES[s].texto}
               </button>
@@ -107,12 +106,12 @@ function MainContent() {
           </nav>
         )}
 
-        <button type="button" onClick={() => void supabase.auth.signOut()} className="min-h-[44px] px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-sm">
+        <button type="button" onClick={() => void supabase.auth.signOut()} className={botonSecundario}>
           Salir
         </button>
       </header>
 
-      <main className={`flex-1 ${enfocado || secciones.length === 1 ? 'pb-6' : 'pb-24 lg:pb-8'}`}>
+      <main className={`flex-1 ${clara ? '' : 'bg-slate-900 text-slate-100 [color-scheme:dark]'} ${enfocado || secciones.length === 1 ? 'pb-6' : 'pb-24 lg:pb-8'}`}>
         {vista === 'mapa' && (
           <MapaMesas
             onSelectMesa={(id, estado, numero) => {
@@ -162,12 +161,12 @@ function MainContent() {
       </main>
 
       {secciones.length > 1 && !enfocado && (
-        <nav aria-label="Secciones" className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-800 border-t border-slate-700 pb-[env(safe-area-inset-bottom)]">
+        <nav aria-label="Secciones" className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t-2 border-slate-500 pb-[env(safe-area-inset-bottom)]">
           {masAbierto && (
-            <div className="p-3 grid grid-cols-3 gap-2 border-b border-slate-700">
+            <div className="p-3 grid grid-cols-3 gap-2 border-b border-slate-300">
               {enMas.map((s) => (
-                <button key={s} type="button" onClick={() => ir(s)} className={`min-h-[64px] rounded-xl text-sm font-bold ${seccionActual === s ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-100'}`}>
-                  <span aria-hidden="true" className="block text-xl">{SECCIONES[s].icono}</span>
+                <button key={s} type="button" onClick={() => ir(s)} className={`min-h-[72px] rounded-xl border-2 border-slate-500 text-min font-bold ${item(seccionActual === s)}`}>
+                  <span aria-hidden="true" className="block text-titulo">{SECCIONES[s].icono}</span>
                   {SECCIONES[s].texto}
                 </button>
               ))}
@@ -180,9 +179,9 @@ function MainContent() {
                 type="button"
                 aria-current={seccionActual === s ? 'page' : undefined}
                 onClick={() => ir(s)}
-                className={`flex-1 min-h-[60px] text-xs font-bold ${seccionActual === s ? 'text-white bg-blue-600' : 'text-slate-300'}`}
+                className={`flex-1 min-w-0 min-h-[64px] text-min font-bold ${item(seccionActual === s)}`}
               >
-                <span aria-hidden="true" className="block text-xl leading-6">{SECCIONES[s].icono}</span>
+                <span aria-hidden="true" className="block text-nombre">{SECCIONES[s].icono}</span>
                 {SECCIONES[s].texto}
               </button>
             ))}
@@ -191,9 +190,9 @@ function MainContent() {
                 type="button"
                 aria-expanded={masAbierto}
                 onClick={() => setMasAbierto(!masAbierto)}
-                className={`flex-1 min-h-[60px] text-xs font-bold ${enMas.includes(seccionActual) ? 'text-white bg-blue-600' : 'text-slate-300'}`}
+                className={`flex-1 min-w-0 min-h-[64px] text-min font-bold ${item(enMas.includes(seccionActual))}`}
               >
-                <span aria-hidden="true" className="block text-xl leading-6">☰</span>
+                <span aria-hidden="true" className="block text-nombre">☰</span>
                 Más
               </button>
             )}

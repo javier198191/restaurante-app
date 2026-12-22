@@ -3,7 +3,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError } from '../lib/errors'
 import { useMenu } from '../hooks/useMenu'
-import { getRecargoEnvaseProducto } from '../hooks/useCart'
+import { avisoAtencion, avisoError, botonOpcion, botonPrincipal, botonSecundario } from '../lib/estilos'
+import { hayPedidoSinEnviar, getRecargoEnvaseProducto } from '../hooks/useCart'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
 import type { VentaRapida, VentaRapidaItem } from '../types/database'
 
@@ -755,98 +756,25 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
   const mesasLibres = mesasActivas.filter((m) => m.estado === 'libre').length
   const mesasOcupadas = totalMesasActivas - mesasLibres
 
+  const secciones: Array<{ id: SeccionMapa; texto: string }> = [
+    { id: 'mesas', texto: 'Mesas' },
+    ...(puedeRegistrarVentaRapida ? [{ id: 'venta-rapida' as const, texto: 'Venta rápida' }] : []),
+    ...(isAdmin ? [{ id: 'admin-mesas' as const, texto: 'Editar mesas' }] : []),
+  ]
+
   return (
-    <div className="w-full max-w-6xl mx-auto px-4 py-6 text-left flex flex-col gap-6">
-      {/* Encabezado con información en vivo y selector de apartados */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 text-left flex flex-col gap-4 text-slate-900">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-              {seccionActiva === 'mesas'
-                ? 'Mapa de Mesas'
-                : seccionActiva === 'venta-rapida'
-                  ? 'Venta Rápida (Mostrador)'
-                  : 'Administración de Mesas'}
-            </h1>
-            <span className="flex h-3 w-3 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
-            </span>
-          </div>
-          <p className="text-slate-400 text-xs sm:text-sm mt-1">
-            {seccionActiva === 'mesas'
-              ? 'Vista en tiempo real del salón. Toca una mesa libre para tomar pedido o una ocupada para ver su cuenta.'
-              : seccionActiva === 'venta-rapida'
-                ? 'Ventas directas sin ocupar mesa y sin enviar comanda a cocina (ej. gaseosas o productos de mostrador).'
-                : 'Configura las mesas del restaurante: crea nuevas mesas, ajusta capacidad/zona o desactívalas sin perder historial.'}
-          </p>
-        </div>
-
-        {/* Selector de Apartado: Mesas / Venta Rápida / Gestionar Mesas (Admin) */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center bg-slate-900 p-1 rounded-2xl border border-slate-700 shadow-inner flex-wrap">
-            <button
-              type="button"
-              onClick={() => setSeccionActiva('mesas')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${
-                seccionActiva === 'mesas'
-                  ? 'bg-blue-600 text-white shadow-md'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <span>🍽️</span>
-              <span>Mesas ({mesasOcupadas}/{totalMesasActivas})</span>
-            </button>
-
-            {puedeRegistrarVentaRapida && (
-            <button
-              type="button"
-              onClick={() => setSeccionActiva('venta-rapida')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${
-                seccionActiva === 'venta-rapida'
-                  ? 'bg-emerald-600 text-white shadow-md'
-                  : 'text-slate-300 hover:text-emerald-300'
-              }`}
-            >
-              <span>⚡</span>
-              <span>Venta Rápida</span>
-              {ventasRapidasValidas.length > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-black/30 text-[10px] font-black">
-                  {ventasRapidasValidas.length}
-                </span>
-              )}
-            </button>
-            )}
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setSeccionActiva('admin-mesas')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all flex items-center gap-1.5 cursor-pointer ${
-                  seccionActiva === 'admin-mesas'
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'text-slate-400 hover:text-indigo-300'
-                }`}
-              >
-                <span>⚙️</span>
-                <span>Gestionar Mesas</span>
-              </button>
-            )}
-          </div>
-
+          <h1 className="text-titulo font-extrabold">
+            {seccionActiva === 'mesas' ? 'Mesas' : seccionActiva === 'venta-rapida' ? 'Venta rápida' : 'Editar mesas'}
+          </h1>
           {seccionActiva === 'mesas' && (
-            <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-xl text-xs">
-              <span className="flex items-center gap-1.5 font-bold text-emerald-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                {mesasLibres} Libres
-              </span>
-              <span className="text-slate-600">|</span>
-              <span className="flex items-center gap-1.5 font-bold text-rose-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                {mesasOcupadas} Ocupadas
-              </span>
-            </div>
+            <p className="text-cuerpo">
+              {mesasOcupadas} {mesasOcupadas === 1 ? 'ocupada' : 'ocupadas'}, {mesasLibres} {mesasLibres === 1 ? 'libre' : 'libres'}
+            </p>
           )}
+        </div>
 
           <button
             type="button"
@@ -855,156 +783,61 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
               void verificarEstadoCaja()
             }}
             title={`Última actualización: ${lastUpdated.toLocaleTimeString()}`}
-            className="p-2 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 hover:text-white rounded-xl border border-slate-700 transition-all text-xs font-semibold flex items-center gap-1"
+            className={botonSecundario}
           >
-            🔄 Actualizar
+            Actualizar
           </button>
+        <div className="order-last flex w-full gap-2 flex-wrap sm:w-auto">
+          {secciones.length > 1 &&
+            secciones.map((sec) => (
+              <button key={sec.id} type="button" aria-pressed={seccionActiva === sec.id} onClick={() => setSeccionActiva(sec.id)} className={botonOpcion(seccionActiva === sec.id)}>
+                {sec.texto}
+              </button>
+            ))}
         </div>
       </div>
 
-      {/* Mensaje de advertencia global si la caja no ha iniciado turno */}
       {cajaAbierta === false && seccionActiva !== 'admin-mesas' && (
-        <div
-          role="alert"
-          className="p-4 rounded-2xl bg-amber-950/50 border-2 border-amber-500/50 text-amber-200 text-sm flex items-center justify-between gap-3 shadow-lg animate-in fade-in duration-200"
-        >
-          <div className="flex items-center gap-3">
-            <span className="text-2xl p-2 bg-amber-500/20 border border-amber-500/30 rounded-xl flex-shrink-0">
-              ⚠️
-            </span>
-            <div>
-              <h4 className="font-bold text-amber-300 text-sm sm:text-base">
-                Turno de caja cerrado
-              </h4>
-              <p className="text-xs sm:text-sm text-amber-200/90 mt-0.5">
-                La caja aún no ha iniciado turno. Pide al cajero o administrador que abra el turno en Control de Caja antes de enviar pedidos o registrar ventas rápidas.
-              </p>
-            </div>
-          </div>
-          <span className="hidden sm:inline-flex px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 font-bold text-xs uppercase tracking-wider border border-amber-500/30 flex-shrink-0">
-            Caja Inactiva
-          </span>
-        </div>
+        <p role="alert" className={avisoAtencion}>
+          ⚠ La caja está cerrada.{' '}
+          {role === 'mesero' ? 'Pide al cajero que abra el turno para enviar pedidos.' : 'Abre el turno en la sección Caja para vender.'}
+        </p>
       )}
 
-      {/* Toast flotante de aviso no bloqueante */}
       {toast && (
-        <div className="fixed bottom-6 inset-x-4 max-w-lg mx-auto z-50 pointer-events-auto animate-in fade-in slide-in-from-bottom duration-200">
-          <div className="bg-slate-900/95 border-2 border-amber-500 text-amber-100 px-4 py-3.5 rounded-2xl shadow-2xl flex items-center justify-between gap-3 backdrop-blur-md">
-            <div className="flex items-center gap-2.5">
-              <span className="text-xl flex-shrink-0">⚠️</span>
-              <span className="text-xs sm:text-sm font-semibold leading-snug">
-                {toast}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className="text-xs font-bold px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 rounded-lg border border-slate-700 flex-shrink-0 transition-all"
-            >
-              ✕
-            </button>
-          </div>
+        <div role="status" className={`${avisoAtencion} fixed bottom-24 lg:bottom-6 inset-x-3 max-w-lg mx-auto z-50 flex items-center justify-between gap-3`}>
+          <span>{toast}</span>
+          <button type="button" onClick={() => setToast(null)} className={botonSecundario}>
+            Cerrar
+          </button>
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* APARTADO 1: CUADRÍCULA DE MESAS DEL SALÓN */}
-      {/* ========================================================================= */}
       {seccionActiva === 'mesas' ? (
         <>
-          {/* Acceso directo destacado a Venta Rápida para cajero / admin */}
-          {puedeRegistrarVentaRapida && (
-            <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-800/90 via-slate-800 to-emerald-950/40 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
-              <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-xl shrink-0">
-                  ⚡
-                </span>
-                <div>
-                  <h3 className="text-sm font-extrabold text-white">
-                    ¿Venta de mostrador sin ocupar mesa?
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Registra gaseosas o productos rápidos al instante sin generar comanda en cocina.
-                    {ventasRapidasValidas.length > 0 && (
-                      <strong className="text-emerald-400 ml-1">
-                        ({ventasRapidasValidas.length} venta{ventasRapidasValidas.length !== 1 ? 's' : ''} en este turno • {formatCOP(totalAcumuladoVentasRapidas)})
-                      </strong>
-                    )}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSeccionActiva('venta-rapida')}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-extrabold transition-all shadow-md shadow-emerald-600/20 shrink-0 cursor-pointer"
-              >
-                ⚡ Ir a Venta Rápida ➜
-              </button>
-            </div>
-          )}
-
-          {/* Filtro por zona si el restaurante maneja múltiples zonas */}
           {zonasDisponiblesSalon.length > 1 && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                Zona:
-              </span>
-              <button
-                type="button"
-                onClick={() => setFiltroZonaSalon('todas')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroZonaSalon === 'todas'
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'bg-slate-800 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Todas ({mesasActivas.length})
-              </button>
-              {zonasDisponiblesSalon.map((z) => (
-                <button
-                  key={z}
-                  type="button"
-                  onClick={() => setFiltroZonaSalon(z)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    filtroZonaSalon === z
-                      ? 'bg-blue-600 text-white shadow'
-                      : 'bg-slate-800 text-slate-400 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  {z}
+              {['todas', ...zonasDisponiblesSalon].map((z) => (
+                <button key={z} type="button" aria-pressed={filtroZonaSalon === z} onClick={() => setFiltroZonaSalon(z)} className={`${botonOpcion(filtroZonaSalon === z)} shrink-0`}>
+                  {z === 'todas' ? 'Todas las zonas' : z}
                 </button>
               ))}
             </div>
           )}
 
           {loading && mesas.length === 0 ? (
-            <div className="flex flex-col items-center justify-center min-h-[40vh] p-8 text-center text-slate-300">
-              <div className="w-12 h-12 border-4 border-slate-700 border-t-emerald-500 rounded-full animate-spin mb-4" />
-              <h2 className="text-lg font-bold text-white">Cargando estado de las mesas...</h2>
-              <p className="text-xs text-slate-400 mt-1">Conectando con Supabase Realtime</p>
-            </div>
+            <p className="py-24 text-center text-nombre font-bold">Cargando las mesas...</p>
           ) : error && mesas.length === 0 ? (
-            <div className="flex flex-col items-center justify-center min-h-[40vh] p-8 text-center bg-rose-950/20 border border-rose-800/40 rounded-2xl">
-              <span className="text-4xl mb-3">⚠️</span>
-              <h2 className="text-lg font-bold text-rose-200">No se pudieron cargar las mesas</h2>
-              <p className="text-xs text-rose-400 mt-1 max-w-md">{error}</p>
-              <button
-                type="button"
-                onClick={() => void cargarMesas()}
-                className="mt-4 px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl transition-all shadow"
-              >
-                Reintentar
+            <div className="mx-auto flex max-w-md flex-col gap-3 py-10">
+              <p className={avisoError}>No se pudieron cargar las mesas. {error}</p>
+              <button type="button" onClick={() => void cargarMesas()} className={botonSecundario}>
+                Volver a intentar
               </button>
             </div>
           ) : mesasSalonFiltradas.length === 0 ? (
-            <div className="text-center py-16 px-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-              <span className="text-4xl">🍽️</span>
-              <h2 className="text-slate-200 font-bold text-lg mt-3">No hay mesas activas</h2>
-              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                {isAdmin
-                  ? 'Crea las mesas del restaurante desde el botón de abajo para habilitar la operación del salón.'
-                  : 'Pide al administrador que registre o active las mesas del restaurante.'}
+            <div className="mx-auto flex max-w-md flex-col gap-3 py-10 text-center">
+              <p className="text-nombre font-bold">
+                {isAdmin ? 'Todavía no hay mesas.' : 'Todavía no hay mesas. Pide al administrador que las cree.'}
               </p>
               {isAdmin && (
                 <button
@@ -1013,95 +846,60 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                     setSeccionActiva('admin-mesas')
                     abrirModalCrearMesa()
                   }}
-                  className="mt-4 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-lg transition-all cursor-pointer"
+                  className={botonPrincipal}
                 >
-                  ➕ Crear Primera Mesa
+                  Crear la primera mesa
                 </button>
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
               {mesasSalonFiltradas.map((mesa) => {
                 const esLibre = mesa.estado === 'libre'
                 const apertura = esLibre ? undefined : aperturas.get(mesa.id)
                 const minutos = apertura ? Math.max(0, Math.floor((ahora - apertura) / 60_000)) : null
+                const tiempo = minutos === null ? null : minutos >= 60 ? `${Math.floor(minutos / 60)} h ${minutos % 60} min` : `${minutos} min`
+                const sinEnviar = hayPedidoSinEnviar(mesa.id)
 
                 return (
                   <button
                     key={mesa.id}
                     type="button"
                     onClick={() => handleMesaClick(mesa)}
-                    className={`relative group flex flex-col justify-between min-h-[155px] sm:min-h-[180px] p-4 rounded-2xl cursor-pointer text-left transition-all duration-200 select-none transform hover:-translate-y-1 hover:shadow-2xl active:scale-95 focus:outline-none focus:ring-4 ${
-                      esLibre
-                        ? 'bg-gradient-to-br from-emerald-600 via-emerald-700 to-teal-800 text-white border-2 border-emerald-400/50 shadow-lg shadow-emerald-950/40 hover:border-emerald-300 focus:ring-emerald-400/40'
-                        : 'bg-gradient-to-br from-rose-700 via-rose-800 to-amber-900 text-white border-2 border-rose-400/50 shadow-lg shadow-rose-950/40 hover:border-rose-300 focus:ring-rose-400/40'
+                    className={`flex min-h-[168px] flex-col items-center justify-between gap-1 rounded-2xl border-2 p-3 text-center select-none active:scale-[0.98] focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-blue-800 ${
+                      esLibre ? 'border-slate-500 bg-white text-slate-900' : 'border-slate-800 bg-slate-800 text-white'
                     }`}
                   >
-                    <div className="flex items-center justify-between w-full gap-2">
+                    <span className="text-cuerpo font-bold">{esLibre ? 'Libre' : 'Ocupada'}</span>
+                    <span className="text-[40px] leading-tight font-extrabold break-words">
+                      <span className="block text-nombre font-bold">Mesa</span>
+                      {String(mesa.numero).replace(/^mesa\s*/i, '')}
+                    </span>
+                    {tiempo ? (
                       <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wider shadow-sm backdrop-blur-md ${
-                          esLibre
-                            ? 'bg-black/30 text-emerald-200 border border-emerald-300/40'
-                            : 'bg-black/40 text-rose-200 border border-rose-300/40'
+                        className={`rounded-lg px-2 py-0.5 text-cuerpo font-bold ${
+                          minutos! >= 60 ? 'bg-amber-300 text-slate-900' : ''
                         }`}
                       >
-                        <span
-                          className={`w-2 h-2 rounded-full ${
-                            esLibre ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
-                          }`}
-                        />
-                        {esLibre ? 'Libre' : 'Ocupada'}
+                        {minutos! >= 120 && <span className="block">⚠ Demorada</span>}
+                        {tiempo}
                       </span>
-
-                      <span className="text-[11px] font-extrabold text-white/90 bg-black/25 px-2 py-0.5 rounded-lg border border-white/10 flex items-center gap-1">
-                        <span aria-label={`${mesa.capacidad} puestos`} className="whitespace-nowrap">👥 {mesa.capacidad}</span>
+                    ) : (
+                      <span className="text-min">
+                        {mesa.capacidad} puestos{zonasDisponiblesSalon.length > 1 && mesa.zona ? `, ${mesa.zona}` : ''}
                       </span>
-                    </div>
-
-                    <div className="my-auto py-2 text-center w-full">
-                      <span className="text-3xl sm:text-4xl font-black text-white tracking-tight drop-shadow-md block">
-                        {typeof mesa.numero === 'number'
-                          ? `Mesa ${mesa.numero}`
-                          : String(mesa.numero).toLowerCase().startsWith('mesa')
-                            ? mesa.numero
-                            : `Mesa ${mesa.numero}`}
-                      </span>
-                      {minutos !== null && (
-                        <span
-                          className={`inline-block mt-1 mr-1 px-2 py-0.5 rounded-md text-xs font-black ${
-                            minutos >= 120
-                              ? 'bg-white text-rose-700'
-                              : minutos >= 60
-                                ? 'bg-amber-300 text-slate-950'
-                                : 'bg-black/30 text-white'
-                          }`}
-                        >
-                          ⏱ {minutos >= 60 ? `${Math.floor(minutos / 60)} h ${minutos % 60} min` : `${minutos} min`}
-                        </span>
-                      )}
-                      {mesa.zona && (
-                        <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-black/20 text-white/85 text-[10px] font-bold uppercase tracking-wider">
-                          {mesa.zona}
-                        </span>
-                      )}
-                    </div>
-
-                    <div
-                      className={`w-full py-1.5 px-2 rounded-xl text-center text-xs font-bold transition-all flex items-center justify-center gap-1 ${
-                        esLibre
-                          ? 'bg-white/15 group-hover:bg-white/25 text-white'
-                          : 'bg-black/30 group-hover:bg-black/40 text-amber-200'
-                      }`}
-                    >
-                      {esLibre ? <span>Tomar Pedido ➜</span> : <span>Ver Cuenta ➜</span>}
-                    </div>
+                    )}
+                    {sinEnviar && <span className="rounded-lg bg-amber-300 px-2 py-0.5 text-min font-bold text-slate-900">Pedido sin enviar</span>}
                   </button>
                 )
               })}
             </div>
           )}
         </>
-      ) : seccionActiva === 'admin-mesas' && isAdmin ? (
+      ) : (
+        /* Venta rápida y edición de mesas conservan por ahora su diseño oscuro */
+        <div className="rounded-2xl bg-slate-900 p-3 sm:p-4 text-slate-100 [color-scheme:dark] flex flex-col gap-4">
+          {seccionActiva === 'admin-mesas' && isAdmin ? (
         /* ========================================================================= */
         /* APARTADO 3: ADMINISTRACIÓN DE MESAS (EXCLUSIVO ADMIN) */
         /* ========================================================================= */
@@ -1890,6 +1688,8 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
               </div>
             )}
           </div>
+        </div>
+      )}
         </div>
       )}
 

@@ -1,4 +1,5 @@
 import React from 'react'
+import { formatCOP } from '../../lib/formato'
 import type { Producto } from '../../types/database'
 
 interface ProductCardProps {
@@ -7,89 +8,30 @@ interface ProductCardProps {
   cantidadEnCarrito?: number
 }
 
-function formatPrice(precio: number): string {
-  return new Intl.NumberFormat('es-CO', {
-    style: 'currency',
-    currency: 'COP',
-    maximumFractionDigits: 0,
-  }).format(precio)
-}
-
-export const ProductCard: React.FC<ProductCardProps> = ({
-  producto,
-  onAddToCart,
-  cantidadEnCarrito = 0,
-}) => {
-  const isAgotado = producto.disponible === false
-
-  const handleClick = () => {
-    if (isAgotado) return
-    onAddToCart(producto.id)
-  }
+export const ProductCard: React.FC<ProductCardProps> = ({ producto, onAddToCart, cantidadEnCarrito = 0 }) => {
+  const agotado = producto.disponible === false
 
   return (
     <button
       type="button"
-      onClick={handleClick}
-      disabled={isAgotado}
-      aria-label={isAgotado ? `${producto.nombre} (Agotado)` : `Agregar ${producto.nombre} al pedido`}
-      className={`relative w-full text-left p-4 rounded-2xl border transition-all duration-150 flex flex-col justify-between min-h-[105px] select-none ${
-        isAgotado
-          ? 'bg-slate-900/90 border-slate-800 text-slate-500 opacity-60 cursor-not-allowed'
+      onClick={() => onAddToCart(producto.id)}
+      disabled={agotado}
+      aria-label={agotado ? `${producto.nombre} (agotado)` : `Agregar ${producto.nombre} al pedido`}
+      className={`flex min-h-[112px] w-full flex-col justify-between gap-2 rounded-2xl border-2 p-3 text-left select-none active:scale-[0.98] focus-visible:outline focus-visible:outline-4 focus-visible:outline-blue-800 ${
+        agotado
+          ? 'border-slate-300 bg-slate-200 text-slate-700 cursor-not-allowed'
           : cantidadEnCarrito > 0
-            ? 'bg-slate-800/90 border-blue-500/80 shadow-lg shadow-blue-500/10 active:scale-[0.97]'
-            : 'bg-slate-800 border-slate-700/80 hover:border-slate-600 shadow active:scale-[0.97]'
+            ? 'border-blue-800 bg-blue-50 text-slate-900'
+            : 'border-slate-500 bg-white text-slate-900'
       }`}
     >
-      {/* Badge de Agotado */}
-      {isAgotado && (
-        <span className="absolute top-2 right-2 flex items-center justify-center px-2 py-0.5 rounded-full bg-rose-950 border border-rose-800 text-rose-300 font-black text-[10px] tracking-wider uppercase shadow">
-          Agotado
-        </span>
-      )}
-
-      {/* Badge de cantidad si ya está en el carrito */}
-      {!isAgotado && cantidadEnCarrito > 0 && (
-        <span className="absolute top-2 right-2 flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-blue-600 text-white font-bold text-xs shadow-md animate-in fade-in zoom-in duration-150">
-          x{cantidadEnCarrito}
-        </span>
-      )}
-
-      {/* Nombre del producto */}
-      <div className="pr-6">
-        <h3
-          className={`font-semibold text-base leading-snug line-clamp-2 ${
-            isAgotado ? 'text-slate-400 line-through' : 'text-slate-100'
-          }`}
-        >
-          {producto.nombre}
-        </h3>
-        {producto.categorias?.nombre && (
-          <span className="text-xs text-slate-400 mt-0.5 inline-block">
-            {producto.categorias.nombre}
-          </span>
+      <span className="text-nombre font-bold break-words">{producto.nombre}</span>
+      <span className="flex items-end justify-between gap-2 flex-wrap">
+        <span className="text-cuerpo font-semibold">{agotado ? 'Agotado' : formatCOP(producto.precio)}</span>
+        {cantidadEnCarrito > 0 && (
+          <span className="rounded-lg bg-blue-800 px-2 py-0.5 text-cuerpo font-extrabold text-white">Van {cantidadEnCarrito}</span>
         )}
-      </div>
-
-      {/* Precio y botón tácito visual */}
-      <div className="mt-3 flex items-center justify-between">
-        <span
-          className={`font-bold text-base ${
-            isAgotado ? 'text-slate-500' : 'text-emerald-400'
-          }`}
-        >
-          {formatPrice(producto.precio)}
-        </span>
-        <span
-          className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-lg leading-none border ${
-            isAgotado
-              ? 'bg-slate-800/60 text-slate-600 border-slate-700'
-              : 'bg-blue-600/20 text-blue-400 border-blue-500/30'
-          }`}
-        >
-          {isAgotado ? '✕' : '+'}
-        </span>
-      </div>
+      </span>
     </button>
   )
 }

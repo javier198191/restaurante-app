@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import Dialogo from '../ui/Dialogo'
+import { botonOpcion, botonPrincipal, botonSecundario } from '../../lib/estilos'
 import type { GrupoOpciones, Producto } from '../../types/database'
 
 interface OpcionesModalProps {
@@ -35,73 +37,41 @@ export const OpcionesModal: React.FC<OpcionesModalProps> = ({ producto, grupos, 
 
   const falta = grupos.find((g) => g.obligatorio && !elegidas[g.id]?.length)
 
+  const pie = unToque ? (
+    !grupos[0].obligatorio ? (
+      <button type="button" onClick={() => onConfirmar([])} className={botonSecundario}>
+        Agregar sin elegir
+      </button>
+    ) : undefined
+  ) : (
+    <button type="button" disabled={Boolean(falta)} onClick={() => onConfirmar(aTexto(elegidas))} className={botonPrincipal}>
+      {falta ? `Elige ${falta.nombre.toLowerCase()}` : 'Agregar al pedido'}
+    </button>
+  )
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Opciones de ${producto.nombre}`}
-      className="fixed inset-0 z-[60] bg-black/70 flex items-end sm:items-center justify-center sm:p-4"
-      onClick={onCancelar}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-t-3xl sm:rounded-3xl p-5 text-left flex flex-col gap-5"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-lg font-black text-white">{producto.nombre}</h3>
-          <button type="button" onClick={onCancelar} aria-label="Cancelar" className="w-11 h-11 rounded-full bg-slate-800 text-slate-300">
-            ✕
-          </button>
-        </div>
-
-        {grupos.map((g) => (
-          <div key={g.id}>
-            <p className="text-sm font-bold text-slate-300 mb-2">
-              {g.nombre}
-              <span className="font-normal text-slate-400">
-                {g.multiple ? ' · puedes elegir varias' : ''}
-                {g.obligatorio ? '' : ' · opcional'}
-              </span>
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              {g.opciones.map((o) => {
-                const activa = elegidas[g.id]?.includes(o)
-                return (
-                  <button
-                    key={o}
-                    type="button"
-                    aria-pressed={Boolean(activa)}
-                    onClick={() => tocar(g, o)}
-                    className={`min-h-[56px] px-3 py-2 rounded-2xl border text-base font-bold active:scale-95 transition-all ${
-                      activa ? 'bg-blue-600 border-blue-400 text-white' : 'bg-slate-800 border-slate-700 text-slate-100'
-                    }`}
-                  >
-                    {o}
-                  </button>
-                )
-              })}
-            </div>
+    <Dialogo titulo={producto.nombre} onCerrar={onCancelar} pie={pie}>
+      {grupos.map((g) => (
+        <fieldset key={g.id}>
+          <legend className="mb-2 text-cuerpo font-bold">
+            {g.nombre}
+            {g.multiple ? ' (puedes elegir varias)' : ''}
+            {g.obligatorio ? '' : ' (opcional)'}
+          </legend>
+          <div className="grid grid-cols-2 gap-2">
+            {g.opciones.map((o) => {
+              const activa = Boolean(elegidas[g.id]?.includes(o))
+              return (
+                <button key={o} type="button" aria-pressed={activa} onClick={() => tocar(g, o)} className={`${botonOpcion(activa)} !min-h-[64px]`}>
+                  {activa ? '✓ ' : ''}
+                  {o}
+                </button>
+              )
+            })}
           </div>
-        ))}
-
-        {unToque ? (
-          !grupos[0].obligatorio && (
-            <button type="button" onClick={() => onConfirmar([])} className="min-h-[48px] rounded-2xl bg-slate-800 border border-slate-700 text-slate-200 font-bold">
-              Agregar sin elegir
-            </button>
-          )
-        ) : (
-          <button
-            type="button"
-            disabled={Boolean(falta)}
-            onClick={() => onConfirmar(aTexto(elegidas))}
-            className="min-h-[52px] rounded-2xl bg-emerald-600 text-white font-bold disabled:bg-slate-700 disabled:text-slate-400"
-          >
-            {falta ? `Elige ${falta.nombre.toLowerCase()}` : 'Agregar al pedido'}
-          </button>
-        )}
-      </div>
-    </div>
+        </fieldset>
+      ))}
+    </Dialogo>
   )
 }
 
