@@ -2,9 +2,11 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError } from '../lib/errors'
+import CuentasSeparadas, { type Subcuenta } from '../components/mesa/CuentasSeparadas'
 
 export interface ResumenMesaProps {
   mesaId?: number | string
+  mesaNumero?: string | number
   onVolver?: () => void
   onCobroExitoso?: () => void
   onAgregarProductos?: (mesaId?: number) => void
@@ -97,6 +99,7 @@ const formatCOP = (valor: number | string | undefined | null): string => {
 
 export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   mesaId: propMesaId,
+  mesaNumero,
   onVolver,
   onCobroExitoso,
   onAgregarProductos,
@@ -126,6 +129,10 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   const [loading, setLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
   const [pedidoActivo, setPedidoActivo] = useState<PedidoActivoRaw | null>(null)
+
+  // Cuentas separadas ya pagadas de esta mesa
+  const [subcuentas, setSubcuentas] = useState<Subcuenta[]>([])
+  const [separarOpen, setSepararOpen] = useState<boolean>(false)
 
   // 1. Manejo reactivo de propina: null = sugerida (10%)
   const [propinaManual, setPropinaManual] = useState<number | null>(null)
@@ -187,9 +194,9 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   const [itemSplitSelectorId, setItemSplitSelectorId] = useState<number | null>(null)
 
   // 2. Cargar el pedido activo de la mesa
-  const cargarResumen = useCallback(async () => {
+  const cargarResumen = useCallback(async (silencioso = false) => {
     try {
-      setLoading(true)
+      if (!silencioso) setLoading(true)
       setError(null)
 
       const queryExtendida = `
@@ -292,7 +299,22 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         throw err
       }
 
-      setPedidoActivo((data as unknown as PedidoActivoRaw) || null)
+      const pedido = (data as unknown as PedidoActivoRaw) || null
+      let pagadas: Subcuenta[] = []
+      if (pedido) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { data: subs, error: subsErr } = await (supabase as any)
+          .from('subcuentas')
+          .select('id, nombre, propina, total, pagos, subcuenta_items(detalle_id, cantidad)')
+          .eq('pedido_id', pedido.id)
+          .is('anulada_at', null)
+          .order('id')
+        // PGRST205: la migración 011 aún no está aplicada, así que no puede haber cuentas separadas
+        if (subsErr && subsErr.code !== 'PGRST205') throw subsErr
+        pagadas = subs ?? []
+      }
+      setPedidoActivo(pedido)
+      setSubcuentas(pagadas)
     } catch (err: unknown) {
       const msg = mensajeDeError(err, 'Error al cargar resumen de la mesa')
       console.error('Error al cargar pedido activo:', msg)
@@ -373,6 +395,11 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
 
     return items
   }, [pedidoActivo])
+
+  const yaPagado = subcuentas.reduce((acc, s) => acc + Number(s.total), 0)
+  const faltaPorCobrar =
+    itemsConsolidados.reduce((acc, it) => acc + it.cantidad * it.precio, 0) -
+    subcuentas.reduce((acc, s) => acc + Number(s.total) - Number(s.propina), 0)
 
   // 4. Subtotal platos, Adicional envases, Propina y Total a pagar
   const subtotalPlatos = useMemo(() => {
@@ -507,10 +534,10 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
 
   // Sanitizar número de mesa
   const numeroMesa = useMemo(() => {
-    const raw = pedidoActivo?.mesas?.numero ?? mesaId
+    const raw = pedidoActivo?.mesas?.numero ?? mesaNumero ?? mesaId
     const str = String(raw).trim()
     return str.toLowerCase().startsWith('mesa') ? str.replace(/^mesa\s*/i, '').trim() : str
-  }, [pedidoActivo?.mesas?.numero, mesaId])
+  }, [pedidoActivo?.mesas?.numero, mesaNumero, mesaId])
 
   // Abrir modal de cobro (usando totalAPagar)
   const handleAbrirModalPago = () => {
@@ -1121,7 +1148,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-4 flex-wrap sm:flex-nowrap">
-                      <div className="flex-1 min-w-0">
+                      <div className="basis-full sm:basis-0 grow min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-black text-white text-base">{item.cantidad}x</span>
                           <span className="font-semibold text-slate-200 text-sm">{item.nombre}</span>
@@ -1244,8 +1271,21 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
             </div>
           </div>
 
+          {subcuentas.length > 0 && (
+            <div className="bg-slate-800/90 rounded-2xl border border-slate-700 p-5 flex items-end justify-between gap-3 flex-wrap">
+              <p className="text-sm text-slate-200">
+                {subcuentas.length === 1 ? 'Ya pagó 1 persona' : `Ya pagaron ${subcuentas.length} personas`}:{' '}
+                <strong>{formatCOP(yaPagado)}</strong>
+              </p>
+              <p className="text-right">
+                <span className="block text-xs text-slate-300">Falta en productos</span>
+                <strong className="text-3xl text-emerald-400">{formatCOP(faltaPorCobrar)}</strong>
+              </p>
+            </div>
+          )}
+
           {/* DESGLOSE: SUBTOTAL, ENVASES, PROPINA VOLUNTARIA Y TOTAL A PAGAR */}
-          <div className="bg-slate-800/90 rounded-2xl border border-slate-700 p-5 sm:p-6 flex flex-col gap-3.5 shadow-xl">
+          <div className={`${subcuentas.length > 0 ? 'hidden' : 'flex'} flex-col bg-slate-800/90 rounded-2xl border border-slate-700 p-5 sm:p-6 gap-3.5 shadow-xl`}>
             {totalEnvases > 0 ? (
               <>
                 <div className="flex justify-between items-center text-slate-300 text-sm">
@@ -1404,16 +1444,28 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
 
             <button
               type="button"
-              onClick={handleAbrirModalPago}
-              disabled={procesandoCobro || totalAPagar <= 0 || propinaMayorAlSubtotal}
+              onClick={subcuentas.length > 0 ? () => setSepararOpen(true) : handleAbrirModalPago}
+              disabled={procesandoCobro || (subcuentas.length === 0 && (totalAPagar <= 0 || propinaMayorAlSubtotal))}
               className="flex-1 min-h-[54px] px-4 py-3.5 rounded-2xl font-black text-sm sm:text-base bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white transition-all shadow-xl shadow-emerald-950/60 border-2 border-emerald-400/40 disabled:bg-slate-700 disabled:text-slate-500 flex items-center justify-center gap-2 cursor-pointer"
             >
-              <span>💳 Cobrar y Liberar Mesa ({formatCOP(totalAPagar)})</span>
+              <span>
+                {subcuentas.length > 0 ? '💳 Cobrar lo que falta' : `💳 Cobrar y Liberar Mesa (${formatCOP(totalAPagar)})`}
+              </span>
             </button>
           </div>
 
           {/* Botones secundarios: Mover a otra mesa y Liberar mesa */}
           <div className="flex flex-wrap justify-end gap-2 pt-1">
+            {subcuentas.length === 0 && (
+              <button
+                type="button"
+                onClick={() => setSepararOpen(true)}
+                disabled={procesandoCobro}
+                className="w-full sm:w-auto sm:mr-auto min-h-[48px] px-5 rounded-xl text-sm font-bold text-white bg-blue-600 hover:bg-blue-500 active:scale-95"
+              >
+                👥 Separar cuentas
+              </button>
+            )}
             <button
               type="button"
               onClick={handleAbrirMoverMesa}
@@ -1423,7 +1475,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
               <span>🔄 Mover a otra mesa</span>
             </button>
 
-            {puedeLiberar && (
+            {puedeLiberar && subcuentas.length === 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -1440,6 +1492,22 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
             )}
           </div>
         </>
+      )}
+
+      {separarOpen && pedidoActivo && (
+        <CuentasSeparadas
+          pedidoId={pedidoActivo.id}
+          mesa={numeroMesa}
+          items={itemsConsolidados}
+          subcuentas={subcuentas}
+          onCambio={() => cargarResumen(true)}
+          onCerrar={() => setSepararOpen(false)}
+          onMesaCerrada={(totalCobrado, metodo) => {
+            setSepararOpen(false)
+            setExitoModalData({ totalCobrado, cambioADevolver: 0, metodo })
+            void cargarResumen()
+          }}
+        />
       )}
 
       {/* MODAL DE PAGO (4 OPCIONES + CONFIRMACIÓN FINAL CON totalAPagar) */}

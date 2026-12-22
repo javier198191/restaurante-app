@@ -17,7 +17,7 @@ export interface Mesa {
 }
 
 export interface MapaMesasProps {
-  onSelectMesa?: (mesaId: number, estado: string) => void
+  onSelectMesa?: (mesaId: number, estado: string, numero: string | number) => void
 }
 
 interface ItemCarritoRapido {
@@ -122,8 +122,34 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
   const [anulandoVentaRapida, setAnulandoVentaRapida] = useState<boolean>(false)
   const [errorAnularVenta, setErrorAnularVenta] = useState<string | null>(null)
 
+  // Hora en que se abrió el pedido de cada mesa ocupada, para mostrar cuánto lleva
+  const [aperturas, setAperturas] = useState<Map<number, number>>(new Map())
+  const [ahora, setAhora] = useState<number>(() => Date.now())
+  useEffect(() => {
+    const reloj = window.setInterval(() => setAhora(Date.now()), 30_000)
+    return () => clearInterval(reloj)
+  }, [])
+
+  const cargarAperturas = useCallback(async () => {
+    const { data } = await supabase
+      .from('pedidos')
+      .select('mesa_id, fecha_apertura')
+      .neq('estado', 'cerrado')
+      .neq('estado', 'pagado')
+      .order('id', { ascending: false })
+      .limit(300)
+    const porMesa = new Map<number, number>()
+    for (const p of (data ?? []) as Array<{ mesa_id: number; fecha_apertura?: string }>) {
+      // El primero es el pedido más reciente de la mesa
+      if (p.fecha_apertura && !porMesa.has(p.mesa_id)) porMesa.set(p.mesa_id, new Date(p.fecha_apertura).getTime())
+    }
+    setAperturas(porMesa)
+    setAhora(Date.now())
+  }, [])
+
   // 1. Carga de mesas (incluyendo zona y activa)
   const cargarMesas = useCallback(async () => {
+    void cargarAperturas()
     try {
       setError(null)
       const { data, error: err } = await supabase
@@ -159,7 +185,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [cargarAperturas])
 
   // 2. Cargar lista de ventas rápidas del turno activo
   const cargarVentasRapidas = useCallback(async (turnoIdParam?: number | null) => {
@@ -288,7 +314,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
           clearTimeout(navTimerRef.current)
           navTimerRef.current = null
           if (onSelectMesa) {
-            onSelectMesa(mesa.id, 'libre')
+            onSelectMesa(mesa.id, 'libre', mesa.numero)
           }
           return
         }
@@ -296,18 +322,18 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
         navTimerRef.current = window.setTimeout(() => {
           navTimerRef.current = null
           if (onSelectMesa) {
-            onSelectMesa(mesa.id, 'libre')
+            onSelectMesa(mesa.id, 'libre', mesa.numero)
           }
         }, 800)
         return
       }
 
       if (onSelectMesa) {
-        onSelectMesa(mesa.id, 'libre')
+        onSelectMesa(mesa.id, 'libre', mesa.numero)
       }
     } else {
       if (onSelectMesa) {
-        onSelectMesa(mesa.id, 'ocupada')
+        onSelectMesa(mesa.id, 'ocupada', mesa.numero)
       }
     }
   }
@@ -772,6 +798,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
               <span>Mesas ({mesasOcupadas}/{totalMesasActivas})</span>
             </button>
 
+            {puedeRegistrarVentaRapida && (
             <button
               type="button"
               onClick={() => setSeccionActiva('venta-rapida')}
@@ -789,6 +816,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                 </span>
               )}
             </button>
+            )}
 
             {isAdmin && (
               <button
@@ -995,6 +1023,8 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
               {mesasSalonFiltradas.map((mesa) => {
                 const esLibre = mesa.estado === 'libre'
+                const apertura = esLibre ? undefined : aperturas.get(mesa.id)
+                const minutos = apertura ? Math.max(0, Math.floor((ahora - apertura) / 60_000)) : null
 
                 return (
                   <button
@@ -1024,7 +1054,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                       </span>
 
                       <span className="text-[11px] font-extrabold text-white/90 bg-black/25 px-2 py-0.5 rounded-lg border border-white/10 flex items-center gap-1">
-                        👥 {mesa.capacidad} pax
+                        <span aria-label={`${mesa.capacidad} puestos`} className="whitespace-nowrap">👥 {mesa.capacidad}</span>
                       </span>
                     </div>
 
@@ -1036,6 +1066,19 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                             ? mesa.numero
                             : `Mesa ${mesa.numero}`}
                       </span>
+                      {minutos !== null && (
+                        <span
+                          className={`inline-block mt-1 mr-1 px-2 py-0.5 rounded-md text-xs font-black ${
+                            minutos >= 120
+                              ? 'bg-white text-rose-700'
+                              : minutos >= 60
+                                ? 'bg-amber-300 text-slate-950'
+                                : 'bg-black/30 text-white'
+                          }`}
+                        >
+                          ⏱ {minutos >= 60 ? `${Math.floor(minutos / 60)} h ${minutos % 60} min` : `${minutos} min`}
+                        </span>
+                      )}
                       {mesa.zona && (
                         <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-black/20 text-white/85 text-[10px] font-bold uppercase tracking-wider">
                           {mesa.zona}

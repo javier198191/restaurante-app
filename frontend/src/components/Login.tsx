@@ -1,7 +1,9 @@
 import React, { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
+import { useMarca } from '../lib/marca'
 
 export const Login: React.FC = () => {
+  const marca = useMarca()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -52,6 +54,9 @@ export const Login: React.FC = () => {
           color: '#f8fafc',
         }}
       >
+        {marca.logo && (
+          <img src={marca.logo} alt="" className="block h-20 max-w-full object-contain mx-auto mb-3" />
+        )}
         <h2
           style={{
             margin: '0 0 8px 0',
@@ -60,7 +65,7 @@ export const Login: React.FC = () => {
             color: '#ffffff',
           }}
         >
-          Iniciar Sesión
+          {marca.nombre}
         </h2>
         <p
           style={{
@@ -70,7 +75,7 @@ export const Login: React.FC = () => {
             color: '#94a3b8',
           }}
         >
-          Sistema de Pedidos del Restaurante
+          Inicia sesión para continuar
         </p>
 
         {errorMessage && (
@@ -169,7 +174,7 @@ export const Login: React.FC = () => {
             disabled={loading}
             style={{
               width: '100%',
-              backgroundColor: loading ? '#64748b' : '#3b82f6',
+              backgroundColor: loading ? '#64748b' : 'rgb(var(--marca-600))',
               color: 'white',
               border: 'none',
               padding: '12px',

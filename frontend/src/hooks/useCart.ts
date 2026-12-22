@@ -2,50 +2,44 @@ import { useReducer, useMemo, useCallback } from 'react'
 import type { Producto } from '../types/database'
 
 export interface CartItem {
+  /** Identifica la línea: mismo plato, misma modalidad y mismas opciones */
+  clave: string
   producto_id: number
   cantidad: number
   nota?: string | null
-  es_para_llevar?: boolean
+  es_para_llevar: boolean
+  /** Ej. ["Término: 3/4"] */
+  opciones: string[]
 }
 
 type CartAction =
-  | { type: 'ADD_ITEM'; producto_id: number; es_para_llevar?: boolean }
-  | { type: 'REMOVE_ITEM'; producto_id: number; es_para_llevar?: boolean }
-  | { type: 'SET_NOTA'; producto_id: number; nota: string; es_para_llevar?: boolean }
-  | { type: 'TOGGLE_PARA_LLEVAR'; producto_id: number; current_para_llevar: boolean }
-  | { type: 'SPLIT_ONE_PARA_LLEVAR'; producto_id: number; current_para_llevar: boolean }
+  | { type: 'ADD_ITEM'; producto_id: number; es_para_llevar: boolean; opciones: string[] }
+  | { type: 'CAMBIAR_CANTIDAD'; clave: string; delta: number }
+  | { type: 'SET_NOTA'; clave: string; nota: string }
+  | { type: 'TOGGLE_PARA_LLEVAR'; clave: string }
+  | { type: 'SPLIT_ONE_PARA_LLEVAR'; clave: string }
   | { type: 'SET_ALL_PARA_LLEVAR'; es_para_llevar: boolean }
   | { type: 'CLEAR_CART' }
 
-function isSameLine(item: CartItem, producto_id: number, es_para_llevar?: boolean): boolean {
-  return (
-    item.producto_id === producto_id &&
-    Boolean(item.es_para_llevar) === Boolean(es_para_llevar)
-  )
-}
+const crearLinea = (linea: Omit<CartItem, 'clave'>): CartItem => ({
+  ...linea,
+  clave: [linea.producto_id, linea.es_para_llevar ? 'llevar' : 'mesa', ...linea.opciones].join('|'),
+})
 
 function mergeLines(items: CartItem[]): CartItem[] {
   const map = new Map<string, CartItem>()
   for (const it of items) {
     if (it.cantidad <= 0) continue
-    const paraLlevar = Boolean(it.es_para_llevar)
-    const key = `${it.producto_id}:${paraLlevar ? '1' : '0'}`
-    const existing = map.get(key)
+    const existing = map.get(it.clave)
     if (existing) {
-      const mergedNota = [existing.nota?.trim(), it.nota?.trim()]
-        .filter(Boolean)
-        .join(' | ')
-      map.set(key, {
+      const notas = new Set([existing.nota?.trim(), it.nota?.trim()].filter(Boolean))
+      map.set(it.clave, {
         ...existing,
         cantidad: existing.cantidad + it.cantidad,
-        nota: mergedNota || existing.nota || null,
-        es_para_llevar: paraLlevar,
+        nota: [...notas].join(' | ') || null,
       })
     } else {
-      map.set(key, {
-        ...it,
-        es_para_llevar: paraLlevar,
-      })
+      map.set(it.clave, it)
     }
   }
   return Array.from(map.values())
@@ -53,85 +47,43 @@ function mergeLines(items: CartItem[]): CartItem[] {
 
 function cartReducer(state: CartItem[], action: CartAction): CartItem[] {
   switch (action.type) {
-    case 'ADD_ITEM': {
-      const paraLlevar = Boolean(action.es_para_llevar)
-      const existingIndex = state.findIndex((item) =>
-        isSameLine(item, action.producto_id, paraLlevar)
-      )
-      if (existingIndex > -1) {
-        return state.map((item, index) =>
-          index === existingIndex ? { ...item, cantidad: item.cantidad + 1 } : item
-        )
-      }
-      return [
+    case 'ADD_ITEM':
+      return mergeLines([
         ...state,
-        {
+        crearLinea({
           producto_id: action.producto_id,
           cantidad: 1,
-          es_para_llevar: paraLlevar,
-        },
-      ]
-    }
+          es_para_llevar: action.es_para_llevar,
+          opciones: action.opciones,
+        }),
+      ])
 
-    case 'REMOVE_ITEM': {
-      const targetParaLlevar =
-        action.es_para_llevar !== undefined
-          ? Boolean(action.es_para_llevar)
-          : Boolean(
-              state.find((it) => it.producto_id === action.producto_id)?.es_para_llevar
-            )
+    case 'CAMBIAR_CANTIDAD':
       return state
-        .map((item) =>
-          isSameLine(item, action.producto_id, targetParaLlevar)
-            ? { ...item, cantidad: item.cantidad - 1 }
-            : item
+        .map((it) => (it.clave === action.clave ? { ...it, cantidad: it.cantidad + action.delta } : it))
+        .filter((it) => it.cantidad > 0)
+
+    case 'SET_NOTA':
+      return state.map((it) => (it.clave === action.clave ? { ...it, nota: action.nota } : it))
+
+    case 'TOGGLE_PARA_LLEVAR':
+      return mergeLines(
+        state.map((it) =>
+          it.clave === action.clave ? crearLinea({ ...it, es_para_llevar: !it.es_para_llevar }) : it
         )
-        .filter((item) => item.cantidad > 0)
-    }
-
-    case 'SET_NOTA': {
-      const targetParaLlevar = Boolean(action.es_para_llevar)
-      return state.map((item) =>
-        isSameLine(item, action.producto_id, targetParaLlevar)
-          ? { ...item, nota: action.nota }
-          : item
       )
-    }
-
-    case 'TOGGLE_PARA_LLEVAR': {
-      const updated = state.map((item) =>
-        isSameLine(item, action.producto_id, action.current_para_llevar)
-          ? { ...item, es_para_llevar: !action.current_para_llevar }
-          : item
-      )
-      return mergeLines(updated)
-    }
 
     case 'SPLIT_ONE_PARA_LLEVAR': {
-      const idx = state.findIndex((item) =>
-        isSameLine(item, action.producto_id, action.current_para_llevar)
-      )
-      if (idx === -1 || state[idx].cantidad <= 1) return state
-      const source = state[idx]
-      const next: CartItem[] = state.map((item, i) =>
-        i === idx ? { ...item, cantidad: item.cantidad - 1 } : item
-      )
-      next.push({
-        producto_id: source.producto_id,
-        cantidad: 1,
-        nota: source.nota,
-        es_para_llevar: !action.current_para_llevar,
-      })
-      return mergeLines(next)
+      const origen = state.find((it) => it.clave === action.clave)
+      if (!origen || origen.cantidad <= 1) return state
+      return mergeLines([
+        ...state.map((it) => (it === origen ? { ...it, cantidad: it.cantidad - 1 } : it)),
+        crearLinea({ ...origen, cantidad: 1, es_para_llevar: !origen.es_para_llevar }),
+      ])
     }
 
-    case 'SET_ALL_PARA_LLEVAR': {
-      const updated = state.map((item) => ({
-        ...item,
-        es_para_llevar: action.es_para_llevar,
-      }))
-      return mergeLines(updated)
-    }
+    case 'SET_ALL_PARA_LLEVAR':
+      return mergeLines(state.map((it) => crearLinea({ ...it, es_para_llevar: action.es_para_llevar })))
 
     case 'CLEAR_CART':
       return []
@@ -148,11 +100,11 @@ export function getRecargoEnvaseProducto(prod?: Producto | null): number {
 
 export interface UseCartResult {
   items: CartItem[]
-  addItem: (producto_id: number, es_para_llevar?: boolean) => void
-  removeItem: (producto_id: number, es_para_llevar?: boolean) => void
-  setNota: (producto_id: number, texto: string, es_para_llevar?: boolean) => void
-  toggleParaLlevarItem: (producto_id: number, current_para_llevar: boolean) => void
-  splitOneParaLlevar: (producto_id: number, current_para_llevar: boolean) => void
+  addItem: (producto_id: number, es_para_llevar?: boolean, opciones?: string[]) => void
+  cambiarCantidad: (clave: string, delta: number) => void
+  setNota: (clave: string, texto: string) => void
+  toggleParaLlevarItem: (clave: string) => void
+  splitOneParaLlevar: (clave: string) => void
   setAllParaLlevar: (es_para_llevar: boolean) => void
   clearCart: () => void
   subtotalProductos: number
@@ -163,71 +115,44 @@ export interface UseCartResult {
 export function useCart(productos?: Producto[]): UseCartResult {
   const [items, dispatch] = useReducer(cartReducer, [])
 
-  const addItem = useCallback((producto_id: number, es_para_llevar = false) => {
-    dispatch({ type: 'ADD_ITEM', producto_id, es_para_llevar })
+  const addItem = useCallback((producto_id: number, es_para_llevar = false, opciones: string[] = []) => {
+    dispatch({ type: 'ADD_ITEM', producto_id, es_para_llevar, opciones })
   }, [])
-
-  const removeItem = useCallback((producto_id: number, es_para_llevar?: boolean) => {
-    dispatch({ type: 'REMOVE_ITEM', producto_id, es_para_llevar })
+  const cambiarCantidad = useCallback((clave: string, delta: number) => {
+    dispatch({ type: 'CAMBIAR_CANTIDAD', clave, delta })
   }, [])
-
-  const setNota = useCallback(
-    (producto_id: number, texto: string, es_para_llevar = false) => {
-      dispatch({ type: 'SET_NOTA', producto_id, nota: texto, es_para_llevar })
-    },
-    []
-  )
-
-  const toggleParaLlevarItem = useCallback(
-    (producto_id: number, current_para_llevar: boolean) => {
-      dispatch({ type: 'TOGGLE_PARA_LLEVAR', producto_id, current_para_llevar })
-    },
-    []
-  )
-
-  const splitOneParaLlevar = useCallback(
-    (producto_id: number, current_para_llevar: boolean) => {
-      dispatch({ type: 'SPLIT_ONE_PARA_LLEVAR', producto_id, current_para_llevar })
-    },
-    []
-  )
-
+  const setNota = useCallback((clave: string, nota: string) => {
+    dispatch({ type: 'SET_NOTA', clave, nota })
+  }, [])
+  const toggleParaLlevarItem = useCallback((clave: string) => {
+    dispatch({ type: 'TOGGLE_PARA_LLEVAR', clave })
+  }, [])
+  const splitOneParaLlevar = useCallback((clave: string) => {
+    dispatch({ type: 'SPLIT_ONE_PARA_LLEVAR', clave })
+  }, [])
   const setAllParaLlevar = useCallback((es_para_llevar: boolean) => {
     dispatch({ type: 'SET_ALL_PARA_LLEVAR', es_para_llevar })
   }, [])
-
   const clearCart = useCallback(() => {
     dispatch({ type: 'CLEAR_CART' })
   }, [])
 
-  const { subtotalProductos, totalEnvases, total } = useMemo(() => {
-    if (!productos || productos.length === 0) {
-      return { subtotalProductos: 0, totalEnvases: 0, total: 0 }
-    }
-    const prodMap = new Map<number, Producto>()
-    productos.forEach((p) => prodMap.set(p.id, p))
-
+  const { subtotalProductos, totalEnvases } = useMemo(() => {
+    const prodMap = new Map((productos ?? []).map((p) => [p.id, p]))
     let sub = 0
     let env = 0
     for (const item of items) {
       const prod = prodMap.get(item.producto_id)
-      const unitPrice = prod?.precio || 0
-      const recargo = item.es_para_llevar ? getRecargoEnvaseProducto(prod) : 0
-      sub += unitPrice * item.cantidad
-      env += recargo * item.cantidad
+      sub += (prod?.precio || 0) * item.cantidad
+      env += (item.es_para_llevar ? getRecargoEnvaseProducto(prod) : 0) * item.cantidad
     }
-
-    return {
-      subtotalProductos: sub,
-      totalEnvases: env,
-      total: sub + env,
-    }
+    return { subtotalProductos: sub, totalEnvases: env }
   }, [items, productos])
 
   return {
     items,
     addItem,
-    removeItem,
+    cambiarCantidad,
     setNota,
     toggleParaLlevarItem,
     splitOneParaLlevar,
@@ -235,6 +160,6 @@ export function useCart(productos?: Producto[]): UseCartResult {
     clearCart,
     subtotalProductos,
     totalEnvases,
-    total,
+    total: subtotalProductos + totalEnvases,
   }
 }

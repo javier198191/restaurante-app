@@ -10,10 +10,13 @@ import CategoryTabs from '../components/pedido/CategoryTabs'
 import SearchBar from '../components/pedido/SearchBar'
 import ProductGrid from '../components/pedido/ProductGrid'
 import CartBar from '../components/pedido/CartBar'
+import OpcionesModal from '../components/pedido/OpcionesModal'
+import type { Producto } from '../types/database'
 
 interface TomaPedidoProps {
   mesaIdInicial?: number | string
   mesaId?: number | string
+  mesaNumero?: string | number
   onVolver?: () => void
 }
 
@@ -25,6 +28,7 @@ interface NotificationState {
 export const TomaPedido: React.FC<TomaPedidoProps> = ({
   mesaIdInicial,
   mesaId: propMesaId,
+  mesaNumero,
   onVolver,
 }) => {
   const { user } = useAuth()
@@ -32,7 +36,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
   const {
     items,
     addItem,
-    removeItem,
+    cambiarCantidad,
     setNota,
     toggleParaLlevarItem,
     splitOneParaLlevar,
@@ -67,6 +71,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
     return 1
   }, [propMesaId, mesaIdInicial])
   const [selectedCategoriaId, setSelectedCategoriaId] = useState<number | null>(null)
+  const [productoConOpciones, setProductoConOpciones] = useState<Producto | null>(null)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [submitting, setSubmitting] = useState<boolean>(false)
   const [notification, setNotification] = useState<NotificationState | null>(null)
@@ -106,6 +111,10 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         })
         return
       }
+      if (prod?.grupos_opciones?.length) {
+        setProductoConOpciones(prod)
+        return
+      }
       addItem(producto_id, modoParaLlevarDefault)
     },
     [productos, addItem, modoParaLlevarDefault]
@@ -136,7 +145,8 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
 
     try {
       const orderItems = items.map((item) => {
-        const notaBase = item.nota?.trim() || ''
+        // Las opciones (término, etc.) viajan en la nota para que salgan impresas en la comanda
+        const notaBase = [...item.opciones, item.nota?.trim()].filter(Boolean).join(' | ')
         // El trigger trg_detalle_pedido_calcular_envase intercepta '[PARA LLEVAR]',
         // asigna el envase del plato y suma el adicional en precio_unitario en la misma transacción.
         const notaConMarcador = item.es_para_llevar
@@ -149,7 +159,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
           producto_id: item.producto_id,
           cantidad: item.cantidad,
           nota: notaConMarcador,
-          es_para_llevar: Boolean(item.es_para_llevar),
+          es_para_llevar: item.es_para_llevar,
         }
       })
 
@@ -161,7 +171,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         setAlertaCajaCerrada(false)
         setNotification({
           type: 'success',
-          message: `✅ Pedido #${res.pedidoId} enviado con éxito directo a cocina.`,
+          message: `✅ Pedido #${res.pedidoId} enviado a cocina.`,
         })
       } else if ('cajaCerrada' in res && res.cajaCerrada) {
         // Caja cerrada detectada por la regla de negocio de la RPC
@@ -230,7 +240,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
   }
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-4 text-left">
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-col gap-3 text-left">
       {/* Barra superior con identificación fija de la mesa, opción Para llevar y avisos offline */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -238,17 +248,14 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
             <button
               type="button"
               onClick={onVolver}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-400 text-xs font-bold transition-all active:scale-95"
+              className="px-3 min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-400 text-xs font-bold transition-all active:scale-95"
             >
               ← Volver
             </button>
           )}
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            Mesa:
-          </span>
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-white font-extrabold text-base shadow-sm">
             <span className="text-blue-400">🍽️</span>
-            <span>Mesa #{mesaId}</span>
+            <span>Mesa {String(mesaNumero ?? mesaId).replace(/^mesa\s*/i, '')}</span>
           </div>
 
           {/* Botón rápido: marcar que el pedido es Para llevar (también editable por plato en el carrito) */}
@@ -263,7 +270,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
           >
             <span>🥡</span>
             <span>
-              {modoParaLlevarDefault ? 'Pedido Para Llevar: SÍ' : '¿Pedido para llevar?'}
+              {modoParaLlevarDefault ? 'Para llevar: SÍ' : 'Para llevar'}
             </span>
           </button>
         </div>
@@ -343,12 +350,12 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
       {notification && (
         <div
           role="alert"
-          className={`p-4 rounded-xl text-sm font-medium flex items-center justify-between gap-2 shadow-lg transition-all animate-in fade-in duration-200 ${
+          className={`fixed top-3 inset-x-3 z-[60] lg:static p-4 rounded-xl text-sm font-bold flex items-center justify-between gap-2 shadow-lg ${
             notification.type === 'success'
-              ? 'bg-emerald-950/80 border border-emerald-500 text-emerald-200'
+              ? 'bg-emerald-950 border border-emerald-500 text-emerald-200'
               : notification.type === 'pending'
-                ? 'bg-amber-950/80 border border-amber-500 text-amber-200'
-                : 'bg-red-950/80 border border-red-500 text-red-200'
+                ? 'bg-amber-950 border border-amber-500 text-amber-200'
+                : 'bg-red-950 border border-red-500 text-red-200'
           }`}
         >
           <span>{notification.message}</span>
@@ -362,58 +369,51 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         </div>
       )}
 
-      {/* Buscador de productos */}
-      <SearchBar searchQuery={searchQuery} onSearchChange={setSearchQuery} />
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-5">
+        <div className="flex flex-col gap-3 min-w-0">
+          {/* Buscador y categorías siempre a la mano al bajar por la carta */}
+          <div className="sticky top-0 lg:top-16 z-20 bg-slate-900 -mx-3 px-3 pt-2 sm:mx-0 sm:px-0">
+            <SearchBar searchQuery={searchQuery} onSearchChange={setSearchQuery} placeholder="Buscar plato..." />
+            <CategoryTabs
+              categorias={categorias}
+              selectedCategoriaId={selectedCategoriaId}
+              onSelectCategoria={setSelectedCategoriaId}
+            />
+          </div>
 
-      {/* Selector deslizable de categorías */}
-      <CategoryTabs
-        categorias={categorias}
-        selectedCategoriaId={selectedCategoriaId}
-        onSelectCategoria={setSelectedCategoriaId}
-      />
+          <ProductGrid productos={productosFiltrados} onAddToCart={handleAddToCart} cartItems={items} />
+        </div>
 
-      {/* Conteo de productos visibles */}
-      <div className="flex items-center justify-between text-xs text-slate-400 px-1">
-        <span>
-          Mostrando {productosFiltrados.length} de {productos.length} productos
-        </span>
-        {selectedCategoriaId !== null && (
-          <button
-            type="button"
-            onClick={() => setSelectedCategoriaId(null)}
-            className="text-blue-400 hover:underline"
-          >
-            Quitar filtro
-          </button>
-        )}
+        <CartBar
+          items={items}
+          productos={productos}
+          subtotalProductos={subtotalProductos}
+          totalEnvases={totalEnvases}
+          total={total}
+          onCambiarCantidad={cambiarCantidad}
+          onSetNota={setNota}
+          onToggleParaLlevarItem={toggleParaLlevarItem}
+          onSplitOneParaLlevar={splitOneParaLlevar}
+          onSetAllParaLlevar={(val) => {
+            setModoParaLlevarDefault(val)
+            setAllParaLlevar(val)
+          }}
+          onSubmitOrder={handleEnviarCocina}
+          submitting={submitting}
+        />
       </div>
 
-      {/* Grid de productos */}
-      <ProductGrid
-        productos={productosFiltrados}
-        onAddToCart={handleAddToCart}
-        cartItems={items}
-      />
-
-      {/* Barra de carrito fija abajo */}
-      <CartBar
-        items={items}
-        productos={productos}
-        subtotalProductos={subtotalProductos}
-        totalEnvases={totalEnvases}
-        total={total}
-        onAddItem={addItem}
-        onRemoveItem={removeItem}
-        onSetNota={setNota}
-        onToggleParaLlevarItem={toggleParaLlevarItem}
-        onSplitOneParaLlevar={splitOneParaLlevar}
-        onSetAllParaLlevar={(val) => {
-          setModoParaLlevarDefault(val)
-          setAllParaLlevar(val)
-        }}
-        onSubmitOrder={handleEnviarCocina}
-        submitting={submitting}
-      />
+      {productoConOpciones && (
+        <OpcionesModal
+          producto={productoConOpciones}
+          grupos={productoConOpciones.grupos_opciones ?? []}
+          onCancelar={() => setProductoConOpciones(null)}
+          onConfirmar={(opciones) => {
+            addItem(productoConOpciones.id, modoParaLlevarDefault, opciones)
+            setProductoConOpciones(null)
+          }}
+        />
+      )}
     </div>
   )
 }

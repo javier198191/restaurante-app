@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { openDB } from 'idb'
 import { supabase } from '../lib/supabase'
-import type { Producto, Categoria, Envase } from '../types/database'
+import type { Producto, Categoria, Envase, GrupoOpciones } from '../types/database'
 
 const DB_NAME = 'restaurante_menu_db'
 const DB_VERSION = 1
@@ -21,6 +21,7 @@ interface RawProductRow {
   envase_id?: number | null
   categorias?: Categoria | null
   envases?: Envase | null
+  producto_grupos_opciones?: Array<{ grupos_opciones: GrupoOpciones | null }>
   created_at?: string
 }
 
@@ -74,10 +75,18 @@ async function writeToIndexedDB(data: MenuData): Promise<void> {
 async function fetchMenuFromSupabase(): Promise<MenuData> {
   let rawRows: RawProductRow[] = []
 
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('productos')
-    .select('*, categorias(*), envases(*)')
+    .select('*, categorias(*), envases(*), producto_grupos_opciones(grupos_opciones(*))')
     .eq('disponible', true)
+
+  if (error?.code === 'PGRST200') {
+    // La migración 011 (opciones por plato) aún no se ha ejecutado en Supabase
+    ;({ data, error } = await supabase
+      .from('productos')
+      .select('*, categorias(*), envases(*)')
+      .eq('disponible', true))
+  }
 
   if (error) {
     // Respaldo compatible si la migración 008 aún no se ha ejecutado en Supabase
@@ -110,6 +119,9 @@ async function fetchMenuFromSupabase(): Promise<MenuData> {
             precio_adicional: Number(item.envases.precio_adicional) || 0,
           }
         : null,
+    grupos_opciones: (item.producto_grupos_opciones ?? [])
+      .flatMap((r) => (r.grupos_opciones?.activo ? [r.grupos_opciones] : []))
+      .sort((a, b) => a.id - b.id),
     created_at: item.created_at,
   }))
 

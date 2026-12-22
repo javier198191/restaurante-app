@@ -170,7 +170,8 @@ export function buildCuentaXML(
   pedido: TicketPedido,
   items: CuentaItem[],
   mesaInfo?: MesaInfo,
-  mesero?: string | null
+  mesero?: string | null,
+  negocio?: { nombre: string; datos_ticket: string | null }
 ): string {
   let mesaNumero = 'General'
   if (typeof mesaInfo === 'object' && mesaInfo !== null && 'numero' in mesaInfo) {
@@ -244,6 +245,16 @@ export function buildCuentaXML(
 
   const lines: string[] = [
     '<epos-print xmlns="http://www.epson-pos.com/schemas/2011/03/epos-print">',
+    ...(negocio
+      ? [
+          `  <text align="center" width="2" height="1" em="true">${escapeXml(negocio.nombre)}&#10;</text>`,
+          ...(negocio.datos_ticket ?? '')
+            .split('\n')
+            .filter((linea) => linea.trim())
+            .map((linea) => `  <text align="center" width="1" height="1" em="false">${escapeXml(linea.trim())}&#10;</text>`),
+          '  <feed line="1" />',
+        ]
+      : []),
     // "CUENTA - Mesa [numero]" en tamaño grande
     `  <text align="center" width="2" height="2" em="true">CUENTA - Mesa ${escapeXml(String(mesaNumero))}&#10;</text>`,
     '  <feed line="1" />',

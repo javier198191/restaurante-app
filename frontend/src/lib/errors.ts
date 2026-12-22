@@ -8,6 +8,10 @@ const ERROR_DE_RED = /Failed to fetch|NetworkError|Load failed|Failed to send a 
 export function mensajeDeError(err: unknown, respaldo: string): string {
   if (typeof err === 'string' && err.trim()) return err
   if (typeof err === 'object' && err !== null && 'message' in err) {
+    const codigo = (err as { code?: unknown }).code
+    if (codigo === 'PGRST202' || codigo === 'PGRST205') {
+      return 'Falta actualizar la base de datos: ejecuta la migración 011 en Supabase.'
+    }
     const { message } = err as { message: unknown }
     if (typeof message === 'string' && message.trim()) {
       return ERROR_DE_RED.test(message) ? 'Sin conexión a internet. Revisa la señal e intenta de nuevo.' : message

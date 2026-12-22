@@ -2,7 +2,11 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError } from '../lib/errors'
-import type { Insumo, Producto, Categoria, Envase } from '../types/database'
+import type { Insumo, Producto, Categoria, Envase, GrupoOpciones } from '../types/database'
+import Compras from '../components/inventario/Compras'
+import ConteoFisico from '../components/inventario/ConteoFisico'
+import OpcionesPlatos from '../components/inventario/OpcionesPlatos'
+import { sincronizarOpciones } from '../lib/opciones'
 import { invalidateMenuCache } from '../hooks/useMenu'
 import { traerTodasLasFilas } from '../lib/paginacion'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
@@ -39,7 +43,7 @@ interface FilaRecetaModal {
   cantidad: number | string
 }
 
-type TabType = 'insumos' | 'carta-recetas' | 'envases' | 'auditoria'
+type TabType = 'insumos' | 'compras' | 'conteo' | 'carta-recetas' | 'opciones' | 'envases' | 'auditoria'
 type TipoMovimiento = 'entrada' | 'merma' | 'ajuste_positivo' | 'ajuste_negativo'
 
 const UNIDADES_DISPONIBLES = ['porcion', 'und', 'g', 'kg', 'ml', 'l']
@@ -134,6 +138,8 @@ export const Inventario: React.FC = () => {
   const [formPlatoPrecio, setFormPlatoPrecio] = useState<string>('')
   const [formPlatoEnvaseId, setFormPlatoEnvaseId] = useState<string>('')
   const [formPlatoDisponible, setFormPlatoDisponible] = useState<boolean>(true)
+  const [gruposOpciones, setGruposOpciones] = useState<GrupoOpciones[]>([])
+  const [formPlatoOpciones, setFormPlatoOpciones] = useState<number[]>([])
   const [formFilasReceta, setFormFilasReceta] = useState<FilaRecetaModal[]>([])
   const [guardando, setGuardando] = useState<boolean>(false)
   const guardandoPlato = guardando
@@ -255,6 +261,12 @@ export const Inventario: React.FC = () => {
     }
   }, [])
 
+  // Si la migración 011 no está aplicada, la lista queda vacía y el resto funciona igual
+  const cargarGruposOpciones = useCallback(async () => {
+    const { data } = await db.from('grupos_opciones').select('*').eq('activo', true).order('id')
+    setGruposOpciones((data as GrupoOpciones[]) || [])
+  }, [])
+
   const cargarTodasLasRecetas = useCallback(async () => {
     try {
       const { data, error } = await db
@@ -297,11 +309,12 @@ export const Inventario: React.FC = () => {
         cargarEnvases(),
         cargarProductos(),
         cargarTodasLasRecetas(),
+        cargarGruposOpciones(),
       ])
       setLoading(false)
     }
     void init()
-  }, [cargarInsumos, cargarCategorias, cargarEnvases, cargarProductos, cargarTodasLasRecetas])
+  }, [cargarInsumos, cargarCategorias, cargarEnvases, cargarProductos, cargarTodasLasRecetas, cargarGruposOpciones])
 
   useEffect(() => {
     if (activeTab === 'auditoria') {
@@ -610,6 +623,7 @@ export const Inventario: React.FC = () => {
     setFormPlatoPrecio('')
     setFormPlatoEnvaseId('')
     setFormPlatoDisponible(true)
+    setFormPlatoOpciones([])
     setFormFilasReceta([])
     setMostrarCrearCategoria(false)
     setNuevaCatNombre('')
@@ -620,7 +634,16 @@ export const Inventario: React.FC = () => {
   }
 
   // 3. Abrir Modal Editar Plato y su Receta
-  const abrirModalEditarPlato = (prod: Producto) => {
+  const abrirModalEditarPlato = async (prod: Producto) => {
+    // Se leen antes de abrir: guardar sin conocerlas borraría las que ya tiene
+    if (gruposOpciones.length > 0) {
+      const { data, error } = await db.from('producto_grupos_opciones').select('grupo_id').eq('producto_id', prod.id)
+      if (error) {
+        setNotification({ type: 'error', message: `No se pudo abrir el plato: ${mensajeDeError(error, 'Error desconocido')}` })
+        return
+      }
+      setFormPlatoOpciones((data as Array<{ grupo_id: number }>).map((r) => r.grupo_id))
+    }
     setPlatoEditando(prod)
     setFormPlatoNombre(prod.nombre)
     setFormPlatoCategoriaId(String(prod.categoria_id))
@@ -944,6 +967,10 @@ export const Inventario: React.FC = () => {
         }
       }
 
+      if (gruposOpciones.length > 0) {
+        await sincronizarOpciones('producto_id', productoId, formPlatoOpciones)
+      }
+
       // Al tener éxito: cierra el modal, muestra un toast o alert de confirmación y refresca la lista de platos e insumos
       setModalPlatoAbierto(false)
       const mensajeExito = `Plato "${nombre}" y su receta guardados exitosamente.`
@@ -1259,14 +1286,16 @@ export const Inventario: React.FC = () => {
             🔄 Actualizar
           </button>
 
-          <button
-            type="button"
-            onClick={() => void handleExportarPestanaInventarioCsv()}
-            className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-emerald-300 hover:text-emerald-200 rounded-xl border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-          >
-            <span>📥</span>
-            <span>Exportar CSV / Excel</span>
-          </button>
+          {!['compras', 'conteo', 'opciones'].includes(activeTab) && (
+            <button
+              type="button"
+              onClick={() => void handleExportarPestanaInventarioCsv()}
+              className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-emerald-300 hover:text-emerald-200 rounded-xl border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+            >
+              <span>📥</span>
+              <span>Exportar CSV / Excel</span>
+            </button>
+          )}
 
           {isAdmin && activeTab === 'insumos' && (
             <button
@@ -1329,7 +1358,7 @@ export const Inventario: React.FC = () => {
       )}
 
       {/* Pestañas de Navegación (Tabs) */}
-      <div className="flex items-center gap-2 bg-slate-800/80 p-1.5 rounded-2xl border border-slate-700 max-w-fit overflow-x-auto">
+      <div className="flex items-center gap-2 bg-slate-800/80 p-1.5 rounded-2xl border border-slate-700 max-w-full sm:max-w-fit overflow-x-auto">
         {/* Pestaña 1 */}
         <button
           type="button"
@@ -1349,6 +1378,33 @@ export const Inventario: React.FC = () => {
           )}
         </button>
 
+        <button
+          type="button"
+          onClick={() => setActiveTab('compras')}
+          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+            activeTab === 'compras'
+              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
+              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
+          }`}
+        >
+          <span>🛒</span>
+          <span>Compras</span>
+        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('conteo')}
+            className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'conteo'
+                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
+                : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <span>📝</span>
+            <span>Conteo físico</span>
+          </button>
+        )}
+
         {/* Pestaña 2: Carta y Recetas */}
         <button
           type="button"
@@ -1365,6 +1421,21 @@ export const Inventario: React.FC = () => {
             {productos.length}
           </span>
         </button>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('opciones')}
+            className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'opciones'
+                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
+                : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
+            }`}
+          >
+            <span>🥩</span>
+            <span>Opciones de platos</span>
+          </button>
+        )}
 
         {/* Pestaña Envases / Recipientes (Para llevar) */}
         <button
@@ -1397,6 +1468,12 @@ export const Inventario: React.FC = () => {
           <span>Auditoría y Mermas</span>
         </button>
       </div>
+
+      {activeTab === 'compras' && <Compras insumos={insumos} onCambio={() => void cargarInsumos()} />}
+      {activeTab === 'conteo' && isAdmin && <ConteoFisico insumos={insumos} onCambio={() => void cargarInsumos()} />}
+      {activeTab === 'opciones' && isAdmin && (
+        <OpcionesPlatos productos={productos} onCambio={() => void cargarGruposOpciones()} />
+      )}
 
       {/* ========================================================================= */}
       {/* PESTAÑA 1: INSUMOS Y STOCK */}
@@ -1976,7 +2053,7 @@ export const Inventario: React.FC = () => {
                       <div className="pt-2 border-t border-slate-800/80 flex justify-end">
                         <button
                           type="button"
-                          onClick={() => abrirModalEditarPlato(prod)}
+                          onClick={() => void abrirModalEditarPlato(prod)}
                           className="min-h-[38px] px-4 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-xs rounded-xl border border-slate-700 transition-all flex items-center gap-1.5 shadow"
                         >
                           <span>✏️ Editar Plato y Receta</span>
@@ -3020,6 +3097,34 @@ export const Inventario: React.FC = () => {
                     Cuando este plato se marque &quot;Para llevar&quot; en el pedido o en la cuenta, se sumará automáticamente el valor de este recipiente.
                   </p>
                 </div>
+
+                {gruposOpciones.length > 0 && (
+                  <div>
+                    <p className="text-xs font-bold text-slate-300 mb-1.5">¿Qué debe preguntar el mesero al pedirlo?</p>
+                    <div className="flex flex-wrap gap-2">
+                      {gruposOpciones.map((g) => {
+                        const activa = formPlatoOpciones.includes(g.id)
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            aria-pressed={activa}
+                            onClick={() =>
+                              setFormPlatoOpciones((prev) => (activa ? prev.filter((x) => x !== g.id) : [...prev, g.id]))
+                            }
+                            className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-left text-sm font-bold ${
+                              activa ? 'bg-blue-600 border-blue-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-300'
+                            }`}
+                          >
+                            {activa ? '✓ ' : ''}
+                            {g.nombre}
+                            <span className="block text-xs font-normal">{g.opciones.join(', ')}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Switch Disponible para la venta */}
                 <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-between">

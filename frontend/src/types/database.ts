@@ -13,7 +13,18 @@ export interface Envase {
   created_at?: string
 }
 
+export interface GrupoOpciones {
+  id: number
+  nombre: string
+  opciones: string[]
+  obligatorio: boolean
+  multiple: boolean
+  activo: boolean
+}
+
 export interface Producto {
+  /** Preguntas que se hacen al pedir el plato (ej. término de la carne) */
+  grupos_opciones?: GrupoOpciones[]
   id: number
   nombre: string
   precio: number

@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { buildTicketXML, buildCuentaXML, type CuentaItem } from '../lib/ticket'
 import { sendPrintJob } from '../lib/printing'
+import { obtenerMarca } from '../lib/marca'
 
 export interface PedidoItemDetalle {
   id: number
@@ -385,7 +386,8 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
       { id: pedidoId, fecha_apertura: fechaApertura },
       itemsParaCuenta,
       mesaNumero,
-      meseroNombre
+      meseroNombre,
+      obtenerMarca()
     )
 
     // 6. Llama sendPrintJob
