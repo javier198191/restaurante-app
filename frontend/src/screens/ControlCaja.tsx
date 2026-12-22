@@ -189,7 +189,10 @@ const ControlCaja: React.FC = () => {
   const [avisoExcel, setAvisoExcel] = useState<{ turnoId: number; ok: boolean; texto: string } | null>(null)
 
   // Estados para pestañas (Turno Activo / Histórico de Cajas)
-  const [activeTab, setActiveTab] = useState<'activo' | 'historico'>('activo')
+  // El histórico (con faltantes y sobrantes de cada cajero) es exclusivo del administrador
+  const puedeVerHistorico = role === 'admin'
+  const [tabSeleccionada, setActiveTab] = useState<'activo' | 'historico'>('activo')
+  const activeTab = puedeVerHistorico ? tabSeleccionada : 'activo'
   const [historicoTurnos, setHistoricoTurnos] = useState<TurnoCajaCerrado[]>([])
   const [movimientosPorTurnoHist, setMovimientosPorTurnoHist] = useState<
     Record<number, MovimientoCaja[]>
@@ -960,34 +963,36 @@ const ControlCaja: React.FC = () => {
         </div>
       </div>
 
-      {/* Selector de pestañas: Turno Activo vs Histórico de Cajas */}
-      <div className="flex items-center gap-2 mt-6 mb-6 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-700/80 w-full sm:w-fit shadow-md">
-        <button
-          type="button"
-          onClick={() => setActiveTab('activo')}
-          className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'activo'
-              ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <span>▶</span>
-          <span>Turno Activo</span>
-        </button>
+      {/* Selector de pestañas: Turno Activo vs Histórico de Cajas (solo admin) */}
+      {puedeVerHistorico && (
+        <div className="flex items-center gap-2 mt-6 mb-6 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-700/80 w-full sm:w-fit shadow-md">
+          <button
+            type="button"
+            onClick={() => setActiveTab('activo')}
+            className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'activo'
+                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <span>▶</span>
+            <span>Turno Activo</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('historico')}
-          className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'historico'
-              ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-          }`}
-        >
-          <span>📅</span>
-          <span>Histórico de Cajas</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('historico')}
+            className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'historico'
+                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <span>📅</span>
+            <span>Histórico de Cajas</span>
+          </button>
+        </div>
+      )}
 
       {activeTab === 'activo' ? (
         <>
