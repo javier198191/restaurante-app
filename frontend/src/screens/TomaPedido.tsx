@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback } from 'react'
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { useMenu } from '../hooks/useMenu'
 import { useCart } from '../hooks/useCart'
 import { useAuth } from '../context/AuthContext'
@@ -12,7 +12,7 @@ import ProductGrid from '../components/pedido/ProductGrid'
 import CartBar from '../components/pedido/CartBar'
 import OpcionesModal from '../components/pedido/OpcionesModal'
 import Dialogo from '../components/ui/Dialogo'
-import { avisoAtencion, avisoError, avisoOk, botonOpcion, botonSecundario } from '../lib/estilos'
+import { avisoAtencion, avisoError, botonOpcion, botonSecundario } from '../lib/estilos'
 import type { Producto } from '../types/database'
 
 interface TomaPedidoProps {
@@ -20,10 +20,12 @@ interface TomaPedidoProps {
   mesaId?: number | string
   mesaNumero?: string | number
   onVolver?: () => void
+  /** El pedido quedó enviado (o guardado sin señal): se vuelve a las mesas con este aviso */
+  onEnviado?: (mensaje: string, tipo: 'success' | 'pending') => void
 }
 
 interface NotificationState {
-  type: 'success' | 'pending' | 'error'
+  type: 'error'
   message: string
 }
 
@@ -32,7 +34,16 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
   mesaId: propMesaId,
   mesaNumero,
   onVolver,
+  onEnviado,
 }) => {
+  // Si ya se salió de la pantalla, la respuesta no debe mover a la persona de donde esté
+  const enPantalla = useRef(true)
+  useEffect(() => {
+    enPantalla.current = true
+    return () => {
+      enPantalla.current = false
+    }
+  }, [])
   const { user } = useAuth()
   const { productos, categorias, loading, error, refetch } = useMenu()
   const {
@@ -130,6 +141,8 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
     }
   }
 
+  const numeroMesa = String(mesaNumero ?? mesaId).replace(/^mesa\s*/i, '')
+
   // Manejo de envío a cocina
   const handleEnviarCocina = async () => {
     if (items.length === 0) return
@@ -171,20 +184,16 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         clearCart()
         setModoParaLlevarDefault(false)
         setAlertaCajaCerrada(false)
-        setNotification({
-          type: 'success',
-          message: '✅ Pedido enviado a cocina.',
-        })
+        if (enPantalla.current) onEnviado?.(`Pedido de la mesa ${numeroMesa} enviado a cocina.`, 'success')
       } else if ('cajaCerrada' in res && res.cajaCerrada) {
         // Caja cerrada detectada por la regla de negocio de la RPC
         setModalCajaCerrada(true)
         setAlertaCajaCerrada(true)
       } else if (res.pending) {
         clearCart()
-        setNotification({
-          type: 'pending',
-          message: 'No hay internet. El pedido quedó guardado y se enviará solo.',
-        })
+        if (enPantalla.current) {
+          onEnviado?.(`No hay internet. El pedido de la mesa ${numeroMesa} quedó guardado y se enviará solo.`, 'pending')
+        }
       } else {
         setNotification({
           type: 'error',
@@ -208,7 +217,6 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
     }
   }
 
-  const mesa = String(mesaNumero ?? mesaId).replace(/^mesa\s*/i, '')
   const textoCajaCerrada = 'La caja está cerrada. Pide al cajero o al administrador que abra el turno para enviar pedidos.'
 
   if (loading && productos.length === 0) {
@@ -236,7 +244,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
                 ← Volver
               </button>
             )}
-            <h1 className="flex-1 whitespace-nowrap text-nombre sm:text-titulo font-extrabold text-slate-900">Mesa {mesa}</h1>
+            <h1 className="flex-1 whitespace-nowrap text-nombre sm:text-titulo font-extrabold text-slate-900">Mesa {numeroMesa}</h1>
             <button type="button" aria-pressed={modoParaLlevarDefault} onClick={handleToggleModoPedidoParaLlevar} className={botonOpcion(modoParaLlevarDefault)}>
               {modoParaLlevarDefault ? '✓ Para llevar' : 'Para llevar'}
             </button>
@@ -262,7 +270,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
             <div
               role="alert"
               className={`fixed top-3 inset-x-3 z-[60] mx-auto max-w-xl flex items-center justify-between gap-3 ${
-                notification.type === 'success' ? avisoOk : notification.type === 'pending' ? avisoAtencion : avisoError
+                avisoError
               }`}
             >
               <span>{notification.message}</span>
@@ -281,7 +289,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         </div>
 
         <CartBar
-          mesa={mesa}
+          mesa={numeroMesa}
           items={items}
           productos={productos}
           subtotalProductos={subtotalProductos}

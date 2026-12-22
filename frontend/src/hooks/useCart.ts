@@ -159,8 +159,10 @@ export function useCart(productos?: Producto[], mesaId?: number): UseCartResult 
     dispatch({ type: 'SET_ALL_PARA_LLEVAR', es_para_llevar })
   }, [])
   const clearCart = useCallback(() => {
+    // Se borra ya: al enviar se sale de la pantalla antes de que corra el efecto que guarda
+    if (mesaId !== undefined) sessionStorage.removeItem(claveCarrito(mesaId))
     dispatch({ type: 'CLEAR_CART' })
-  }, [])
+  }, [mesaId])
 
   const { subtotalProductos, totalEnvases } = useMemo(() => {
     const prodMap = new Map((productos ?? []).map((p) => [p.id, p]))

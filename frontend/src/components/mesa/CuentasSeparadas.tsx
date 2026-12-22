@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { mensajeDeError } from '../../lib/errors'
 import Dialogo from '../ui/Dialogo'
-import { avisoError, avisoOk, botonOpcion, botonPeligro, botonPrincipal, botonSecundario, campo } from '../../lib/estilos'
+import { avisoError, avisoOk, botonMetodo, botonOpcion, iconoMetodo, marcaNota, botonPeligro, botonPrincipal, botonSecundario, campo } from '../../lib/estilos'
 import { formatCOP } from '../../lib/formato'
 import { supabase } from '../../lib/supabase'
 
@@ -173,8 +173,8 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
               <span className="block text-nombre font-bold break-words">{i.nombre}</span>
               <span className="block text-min">
                 {formatCOP(i.precio)}, quedan {i.quedan}
-                {i.nota ? `. ${i.nota}` : ''}
               </span>
+              {i.nota && <span className={marcaNota}>{i.nota}</span>}
             </button>
             <button type="button" aria-label={`Quitar ${i.nombre}`} disabled={i.van === 0} onClick={() => poner(i.id, i.van - 1)} className={`${botonSecundario} !w-12 !px-0 !text-titulo`}>
               –
@@ -211,7 +211,8 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
             <legend className="mb-2 text-cuerpo font-bold">¿Cómo paga?</legend>
             <div className="grid grid-cols-3 gap-2">
               {METODOS.map(([valor, texto]) => (
-                <button key={valor} type="button" aria-pressed={metodo === valor} onClick={() => setMetodo(valor)} className={`${botonOpcion(metodo === valor)} !px-2`}>
+                <button key={valor} type="button" aria-pressed={metodo === valor} onClick={() => setMetodo(valor)} className={`${botonMetodo(valor, metodo === valor)} flex-col !gap-0 !px-2 !py-1 !min-h-[64px]`}>
+                  <span aria-hidden="true">{metodo === valor ? '✓' : iconoMetodo(valor)}</span>
                   {texto}
                 </button>
               ))}

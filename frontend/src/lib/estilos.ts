@@ -21,3 +21,24 @@ export const panel = 'rounded-2xl border border-slate-300 bg-white'
 export const avisoError = 'rounded-xl border-2 border-red-800 bg-red-50 p-3 text-cuerpo font-bold text-red-900'
 export const avisoOk = 'rounded-xl border-2 border-emerald-800 bg-emerald-50 p-3 text-cuerpo font-bold text-emerald-900'
 export const avisoAtencion = 'rounded-xl border-2 border-amber-700 bg-amber-100 p-3 text-cuerpo font-bold text-slate-900'
+
+/** Cada medio de pago tiene su color e ícono para reconocerlo sin leer. */
+const METODO = {
+  efectivo: { icono: '💵', apagado: 'bg-emerald-50 border-emerald-800 text-emerald-900', activo: 'bg-emerald-800 border-emerald-800 text-white' },
+  nequi: { icono: '📱', apagado: 'bg-purple-50 border-purple-900 text-purple-900', activo: 'bg-purple-900 border-purple-900 text-white' },
+  datafono: { icono: '💳', apagado: 'bg-sky-50 border-sky-900 text-sky-900', activo: 'bg-sky-900 border-sky-900 text-white' },
+  mixto: { icono: '🔀', apagado: 'bg-orange-50 border-orange-900 text-orange-900', activo: 'bg-orange-900 border-orange-900 text-white' },
+} as const
+
+export type MetodoPagoUI = keyof typeof METODO
+export const iconoMetodo = (m: MetodoPagoUI) => METODO[m].icono
+export const botonMetodo = (m: MetodoPagoUI, elegido: boolean) =>
+  `${base} ${elegido ? METODO[m].activo : METODO[m].apagado}`
+
+/** Cantidad de un plato, visible de un vistazo. */
+export const cantidadPlato = 'inline-flex h-10 min-w-[40px] shrink-0 items-center justify-center rounded-lg bg-slate-800 px-2 text-nombre font-extrabold text-white'
+/** Cómo se prepara (término, "sin cebolla"): no se puede pasar por alto. */
+export const marcaNota = 'inline-block rounded-lg bg-amber-200 px-2 py-0.5 text-cuerpo font-bold text-slate-900'
+export const marcaParaLlevar = 'inline-block rounded-lg bg-orange-200 px-2 py-0.5 text-cuerpo font-bold text-slate-900'
+/** El dinero siempre en verde */
+export const dinero = 'text-emerald-800'

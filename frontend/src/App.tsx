@@ -13,7 +13,7 @@ import Inventario from './screens/Inventario'
 import Personal from './screens/Personal'
 import PanelDueno from './screens/PanelDueno'
 import Ajustes from './screens/Ajustes'
-import { botonSecundario } from './lib/estilos'
+import { avisoAtencion, avisoOk, botonSecundario } from './lib/estilos'
 
 const SECCIONES = {
   panel: { icono: '📊', texto: 'Panel' },
@@ -42,6 +42,13 @@ function MainContent() {
   const [vistaElegida, setVista] = useState<Vista | null>(null)
   const [mesa, setMesa] = useState<{ id: number; numero?: string | number }>({ id: 1 })
   const [masAbierto, setMasAbierto] = useState(false)
+  // Confirmación que se muestra sobre las mesas después de enviar un pedido
+  const [aviso, setAviso] = useState<{ mensaje: string; tipo: 'success' | 'pending' } | null>(null)
+  useEffect(() => {
+    if (!aviso) return
+    const reloj = window.setTimeout(() => setAviso(null), aviso.tipo === 'success' ? 5000 : 10000)
+    return () => clearTimeout(reloj)
+  }, [aviso])
   // Equipo de caja: sigue imprimiendo comandas aunque se cambie de pantalla
   const [imprimeSiempre, setImprimeSiempre] = useState(() => localStorage.getItem(CLAVE_IMPRIME) === '1')
 
@@ -132,7 +139,26 @@ function MainContent() {
             }}
           />
         )}
-        {vista === 'tomar-pedido' && <TomaPedido mesaIdInicial={mesa.id} mesaNumero={mesa.numero} onVolver={() => ir('mapa')} />}
+        {vista === 'tomar-pedido' && (
+          <TomaPedido
+            mesaIdInicial={mesa.id} mesaNumero={mesa.numero} onVolver={() => ir('mapa')}
+            onEnviado={(mensaje, tipo) => {
+              setAviso({ mensaje, tipo })
+              ir('mapa')
+            }}
+          />
+        )}
+        {vista === 'mapa' && aviso && (
+          <div
+            role="status"
+            className={`${aviso.tipo === 'success' ? avisoOk : avisoAtencion} fixed inset-x-3 top-3 lg:top-[84px] z-50 mx-auto flex max-w-xl items-center justify-between gap-3 shadow-lg`}
+          >
+            <span>{aviso.tipo === 'success' ? '✓ ' : '⚠ '}{aviso.mensaje}</span>
+            <button type="button" onClick={() => setAviso(null)} className={botonSecundario}>
+              Cerrar
+            </button>
+          </div>
+        )}
         {vista === 'control-caja' && <ControlCaja />}
         {vista === 'inventario' && <Inventario />}
         {vista === 'personal' && <Personal />}

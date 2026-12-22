@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { getRecargoEnvaseProducto, type CartItem } from '../../hooks/useCart'
-import { botonOpcion, botonPrincipal, botonSecundario, campo, panel } from '../../lib/estilos'
+import {
+  botonOpcion, botonPrincipal, botonSecundario, campo, cantidadPlato, dinero, marcaNota, marcaParaLlevar, panel,
+} from '../../lib/estilos'
 import { formatCOP } from '../../lib/formato'
 import type { Producto } from '../../types/database'
 
@@ -50,7 +52,7 @@ export const CartBar: React.FC<CartBarProps> = (props) => {
                 aria-expanded={abierto}
                 className={`${botonSecundario} flex-1 flex-col !gap-0 !min-h-[64px]`}
               >
-                <span className="text-nombre font-extrabold">{formatCOP(total)}</span>
+                <span className={`text-nombre font-extrabold ${dinero}`}>{formatCOP(total)}</span>
                 <span className="text-min">
                   {abierto ? 'Cerrar pedido' : `Ver ${unidades} ${unidades === 1 ? 'producto' : 'productos'}`}
                 </span>
@@ -115,15 +117,16 @@ const DetalleCarrito: React.FC<CartBarProps> = ({
 
             return (
               <li key={item.clave} className="py-3 flex flex-col gap-2 text-slate-900">
-                <div>
-                  <p className="text-nombre font-bold break-words">{item.cantidad} {nombre}</p>
-                  {item.opciones.map((o) => (
-                    <p key={o} className="text-cuerpo font-bold text-blue-900">{o}</p>
-                  ))}
-                  <p className="text-cuerpo">
-                    {formatCOP(unitario * item.cantidad)}
-                    {item.es_para_llevar ? ', para llevar' : ''}
-                  </p>
+                <div className="flex items-start gap-3">
+                  <span className={cantidadPlato}>{item.cantidad}</span>
+                  <div className="flex flex-1 min-w-0 flex-col items-start gap-1">
+                    <p className="text-nombre font-bold break-words">{nombre}</p>
+                    {item.opciones.map((o) => (
+                      <p key={o} className={marcaNota}>{o}</p>
+                    ))}
+                    {item.es_para_llevar && <p className={marcaParaLlevar}>🥡 Para llevar</p>}
+                  </div>
+                  <p className={`text-nombre font-bold whitespace-nowrap ${dinero}`}>{formatCOP(unitario * item.cantidad)}</p>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
@@ -179,7 +182,7 @@ const DetalleCarrito: React.FC<CartBarProps> = ({
         )}
         <p className="flex justify-between items-baseline gap-2">
           <span className="text-nombre font-bold">Total</span>
-          <span className="text-total font-extrabold">{formatCOP(total)}</span>
+          <span className={`text-total font-extrabold ${dinero}`}>{formatCOP(total)}</span>
         </p>
         <button type="button" onClick={onSubmitOrder} disabled={items.length === 0 || submitting} className={botonPrincipal}>
           {submitting ? 'Enviando...' : 'Enviar a cocina'}

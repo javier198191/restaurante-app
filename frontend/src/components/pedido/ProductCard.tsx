@@ -27,7 +27,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ producto, onAddToCart,
     >
       <span className="text-nombre font-bold break-words">{producto.nombre}</span>
       <span className="flex items-end justify-between gap-2 flex-wrap">
-        <span className="text-cuerpo font-semibold">{agotado ? 'Agotado' : formatCOP(producto.precio)}</span>
+        <span className={`text-nombre font-extrabold ${agotado ? '' : 'text-emerald-900'}`}>{agotado ? 'Agotado' : formatCOP(producto.precio)}</span>
         {cantidadEnCarrito > 0 && (
           <span className="rounded-lg bg-blue-800 px-2 py-0.5 text-cuerpo font-extrabold text-white">Van {cantidadEnCarrito}</span>
         )}

@@ -769,9 +769,14 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
           <h1 className="text-titulo font-extrabold">
             {seccionActiva === 'mesas' ? 'Mesas' : seccionActiva === 'venta-rapida' ? 'Venta rápida' : 'Editar mesas'}
           </h1>
-          {seccionActiva === 'mesas' && (
-            <p className="text-cuerpo">
-              {mesasOcupadas} {mesasOcupadas === 1 ? 'ocupada' : 'ocupadas'}, {mesasLibres} {mesasLibres === 1 ? 'libre' : 'libres'}
+          {seccionActiva === 'mesas' && mesas.length > 0 && (
+            <p className="mt-1 flex gap-2 text-cuerpo font-bold">
+              <span className="rounded-lg bg-indigo-900 px-2 py-0.5 text-white">
+                {mesasOcupadas} {mesasOcupadas === 1 ? 'ocupada' : 'ocupadas'}
+              </span>
+              <span className="rounded-lg bg-emerald-200 px-2 py-0.5 text-emerald-950">
+                {mesasLibres} {mesasLibres === 1 ? 'libre' : 'libres'}
+              </span>
             </p>
           )}
         </div>
@@ -860,17 +865,21 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                 const minutos = apertura ? Math.max(0, Math.floor((ahora - apertura) / 60_000)) : null
                 const tiempo = minutos === null ? null : minutos >= 60 ? `${Math.floor(minutos / 60)} h ${minutos % 60} min` : `${minutos} min`
                 const sinEnviar = hayPedidoSinEnviar(mesa.id)
+                const demorada = minutos !== null && minutos >= 120
+                const color = esLibre
+                  ? 'border-emerald-800 bg-emerald-100 text-emerald-950'
+                  : demorada
+                    ? 'border-amber-800 bg-amber-300 text-slate-900'
+                    : 'border-indigo-900 bg-indigo-900 text-white'
 
                 return (
                   <button
                     key={mesa.id}
                     type="button"
                     onClick={() => handleMesaClick(mesa)}
-                    className={`flex min-h-[168px] flex-col items-center justify-between gap-1 rounded-2xl border-2 p-3 text-center select-none active:scale-[0.98] focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-blue-800 ${
-                      esLibre ? 'border-slate-500 bg-white text-slate-900' : 'border-slate-800 bg-slate-800 text-white'
-                    }`}
+                    className={`flex min-h-[168px] flex-col items-center justify-between gap-1 rounded-2xl border-2 p-3 text-center select-none active:scale-[0.98] focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-2 focus-visible:outline-blue-800 ${color}`}
                   >
-                    <span className="text-cuerpo font-bold">{esLibre ? 'Libre' : 'Ocupada'}</span>
+                    <span className="text-cuerpo font-bold">{esLibre ? '✓ Libre' : 'Ocupada'}</span>
                     <span className="text-[40px] leading-tight font-extrabold break-words">
                       <span className="block text-nombre font-bold">Mesa</span>
                       {String(mesa.numero).replace(/^mesa\s*/i, '')}
@@ -878,10 +887,10 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                     {tiempo ? (
                       <span
                         className={`rounded-lg px-2 py-0.5 text-cuerpo font-bold ${
-                          minutos! >= 60 ? 'bg-amber-300 text-slate-900' : ''
+                          demorada ? 'bg-white text-slate-900' : minutos! >= 60 ? 'bg-amber-300 text-slate-900' : ''
                         }`}
                       >
-                        {minutos! >= 120 && <span className="block">⚠ Demorada</span>}
+                        {demorada && <span className="block">⚠ Demorada</span>}
                         {tiempo}
                       </span>
                     ) : (

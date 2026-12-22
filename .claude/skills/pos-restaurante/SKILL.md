@@ -59,18 +59,28 @@ Cada rol ve solo lo que usa. Lo que no puede hacer no se muestra, ni siquiera de
 
 ## 4. Color: cada uno significa una sola cosa
 
-| Significado | Color | Uso |
-|---|---|---|
-| Cobrar, enviar, confirmar | Verde | El botón principal de la pantalla |
-| Anular, eliminar, liberar sin cobrar | Rojo | Solo acciones que quitan algo |
-| Atención | Ámbar | Mesa demorada, stock bajo |
-| Seleccionado, navegación | Color del negocio (clases `blue-*`) | Pestaña activa, opción elegida |
-| Todo lo demás | Neutro | Cancelar, volver, fondos |
+El color es para entender sin leer: todo lo importante lleva el suyo. Los valores ya definidos están en `frontend/src/lib/estilos.ts`; usarlos, no inventar otros.
 
-- Un solo botón verde grande por pantalla. Si hay dos, falta decidir cuál es el importante.
+| Qué | Color |
+|---|---|
+| Cobrar, enviar, confirmar | Verde (botón principal) |
+| Dinero: precios y totales | Texto verde |
+| Anular, eliminar, liberar sin cobrar | Rojo |
+| Mesa libre | Fondo verde claro |
+| Mesa ocupada | Azul índigo oscuro |
+| Mesa demorada (2 horas o más) | Toda la tarjeta ámbar |
+| Término y notas de cocina | Resaltado ámbar |
+| Para llevar | Resaltado naranja |
+| Cantidad de un plato | Número blanco en cuadro oscuro |
+| Medios de pago | Efectivo verde, Nequi morado, Datáfono azul, Varios naranja, cada uno con ícono |
+| Seleccionado, navegación, agregar | Color del negocio (clases `blue-*`) |
+| Todo lo demás | Neutro |
+
+- Un solo botón verde grande por pantalla.
 - El rojo se reserva para anular o para un error. Una mesa ocupada no es un problema: no va en rojo.
 - El color nunca va solo: siempre con palabra o ícono, porque hay personas que no distinguen rojo y verde.
 - Contraste mínimo 7:1 en texto y 3:1 en bordes de controles. Prohibido el gris tenue sobre fondo oscuro y el texto transparente.
+- Fondo claro y texto casi negro, letra Atkinson Hyperlegible.
 - El color del negocio se cambia en "Tu negocio" (`lib/marca.ts`). Si es verde o rojo, cobrar y anular deben seguir distinguiéndose por texto, ícono y posición.
 
 ## 5. Sin ruido visual
@@ -93,6 +103,8 @@ Cada rol ve solo lo que usa. Lo que no puede hacer no se muestra, ni siquiera de
 ## 7. Rapidez y errores
 
 - Pedido sencillo: máximo 3 toques desde la mesa hasta el primer plato agregado. Cobro en efectivo exacto: máximo 3 toques desde la mesa.
+- Al terminar una tarea se vuelve solo a las mesas, con un aviso de lo que pasó (enviar a cocina no deja a nadie en la pantalla del pedido).
+- Lo peligroso y poco usado (liberar sin cobrar) va pequeño, lejos del botón Cobrar, y muestra una advertencia en rojo con el valor que se pierde antes de pedir el motivo.
 - Lo reversible se hace sin preguntar y se puede deshacer. Solo se confirma lo que mueve dinero o no tiene vuelta atrás.
 - La confirmación nombra la consecuencia: "¿Anular 2 Churrasco de la mesa 5?", con "Sí, anular" y "No, volver".
 - Anular nunca queda pegado a Cobrar ni en el mismo lugar donde estaba el botón anterior, para evitar toques accidentales.

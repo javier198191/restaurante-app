@@ -7,6 +7,7 @@ import Dialogo from '../components/ui/Dialogo'
 import {
   avisoAtencion, avisoError, avisoOk, botonElegido, botonOpcion, botonPeligro, botonPeligroLleno,
   botonPrincipal, botonSecundario, campo, panel,
+  botonMetodo, cantidadPlato, dinero, iconoMetodo, marcaNota, marcaParaLlevar,
 } from '../lib/estilos'
 
 export interface ResumenMesaProps {
@@ -153,6 +154,8 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   // Evita un doble cobro si se toca dos veces antes de que la pantalla responda
   const cobrandoRef = useRef(false)
   const [otroServicio, setOtroServicio] = useState(false)
+  // Antes de pedir el motivo para liberar sin cobrar se muestra una advertencia
+  const [riesgoAceptado, setRiesgoAceptado] = useState(false)
   const [procesandoCobro, setProcesandoCobro] = useState<boolean>(false)
   const [exitoModalData, setExitoModalData] = useState<{
     totalCobrado: number
@@ -983,20 +986,22 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
   const hayCuenta = Boolean(pedidoActivo) && itemsConsolidados.length > 0
 
   const abrirLiberar = () => {
+    setRiesgoAceptado(false)
     setOpcionMotivo('Cliente se fue sin pagar')
     setMotivoTextoLibre('')
     setErrorLiberar(null)
     setModalLiberarOpen(true)
   }
 
+  // Pequeños y arriba: al desplazarse se alejan del botón Cobrar, que está abajo
   const accionesDeMesa = pedidoActivo && (
-    <div className="flex flex-col gap-4 border-t border-slate-300 pt-4 mt-2">
-      <button type="button" onClick={handleAbrirMoverMesa} disabled={procesandoCobro} className={botonSecundario}>
-        Mover a otra mesa
+    <div className="flex flex-wrap items-center gap-4 border-b border-slate-300 pb-3">
+      <button type="button" onClick={handleAbrirMoverMesa} disabled={procesandoCobro} className={`${botonSecundario} !px-3 !text-min`}>
+        🔄 Mover mesa
       </button>
       {puedeLiberar && !hayPagados && (
-        <button type="button" onClick={abrirLiberar} disabled={procesandoCobro || liberandoMesa} className={botonPeligro}>
-          {subtotal > 0 ? '✕ Liberar sin cobrar' : 'Liberar mesa'}
+        <button type="button" onClick={abrirLiberar} disabled={procesandoCobro || liberandoMesa} className={`${botonPeligro} !px-3 !text-min`}>
+          {subtotal > 0 ? '⚠ Liberar sin cobrar' : 'Liberar mesa'}
         </button>
       )}
     </div>
@@ -1028,6 +1033,8 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         </div>
       )}
 
+      {!loading && accionesDeMesa}
+
       {loading ? (
         <p className="py-24 text-center text-nombre font-bold">Cargando la cuenta...</p>
       ) : !hayCuenta ? (
@@ -1036,7 +1043,6 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
           <button type="button" onClick={handleAgregarProductos} className={botonPrincipal}>
             Agregar platos
           </button>
-          {accionesDeMesa}
         </div>
       ) : (
         <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px] lg:items-start lg:gap-4">
@@ -1049,18 +1055,19 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
                 return (
                   <li key={item.id} className="p-3 flex flex-col gap-2">
                     <div className="flex items-start gap-3">
-                      <div className="flex-1 min-w-0">
-                        <p className="text-nombre font-bold break-words">{item.cantidad} {item.nombre}</p>
-                        {item.nota && <p className="text-cuerpo font-bold text-blue-900">{item.nota}</p>}
+                      <span className={cantidadPlato}>{item.cantidad}</span>
+                      <div className="flex-1 min-w-0 flex flex-col items-start gap-1">
+                        <p className="text-nombre font-bold break-words">{item.nombre}</p>
+                        {item.nota && <p className={marcaNota}>{item.nota}</p>}
                         {item.es_para_llevar && (
-                          <p className="text-cuerpo">
-                            Para llevar
+                          <p className={marcaParaLlevar}>
+                            🥡 Para llevar
                             {item.recargo_envase > 0 ? ` (envase ${formatCOP(item.recargo_envase)} c/u)` : ''}
                           </p>
                         )}
                       </div>
                       <div className="text-right">
-                        <p className="text-nombre font-bold whitespace-nowrap">{formatCOP(item.cantidad * item.precio)}</p>
+                        <p className={`text-nombre font-bold whitespace-nowrap ${dinero}`}>{formatCOP(item.cantidad * item.precio)}</p>
                         <button
                           type="button"
                           aria-expanded={abierto}
@@ -1106,11 +1113,11 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
             </ul>
 
             <div className="grid sm:grid-cols-2 gap-2">
-              <button type="button" onClick={handleAgregarProductos} disabled={procesandoCobro} className={botonSecundario}>
+              <button type="button" onClick={handleAgregarProductos} disabled={procesandoCobro} className={botonElegido}>
                 + Agregar platos
               </button>
               <button type="button" disabled={procesandoParaLlevarId !== null || procesandoCobro} onClick={() => void handleMarcarTodoParaLlevar(!todosParaLlevar)} className={botonSecundario}>
-                {procesandoParaLlevarId === 'all' ? 'Guardando...' : todosParaLlevar ? 'Todo se come en la mesa' : 'Todo para llevar'}
+                {procesandoParaLlevarId === 'all' ? 'Guardando...' : todosParaLlevar ? '🍽️ Todo se come en la mesa' : '🥡 Todo para llevar'}
               </button>
             </div>
           </div>
@@ -1173,7 +1180,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
             <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 border-t-2 border-slate-500 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:static lg:rounded-2xl lg:border lg:border-slate-300">
               <p className="flex items-baseline justify-between gap-2">
                 <span className="text-nombre font-bold">{hayPagados ? 'Falta en platos' : 'Total'}</span>
-                <span className="text-total font-extrabold">{formatCOP(hayPagados ? faltaPorCobrar : totalAPagar)}</span>
+                <span className={`text-total font-extrabold ${dinero}`}>{formatCOP(hayPagados ? faltaPorCobrar : totalAPagar)}</span>
               </p>
               <button
                 type="button"
@@ -1188,15 +1195,14 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
             <div className="grid grid-cols-2 gap-2">
               {!hayPagados && (
                 <button type="button" onClick={() => setSepararOpen(true)} disabled={procesandoCobro} className={botonSecundario}>
-                  Separar cuentas
+                  👥 Separar cuentas
                 </button>
               )}
               <button type="button" onClick={handleImprimirCuenta} disabled={deshabilitarImprimirCuenta || procesandoCobro} className={`${botonSecundario} ${hayPagados ? 'col-span-2' : ''}`}>
-                {deshabilitarImprimirCuenta ? 'Cuenta enviada' : 'Imprimir cuenta'}
+                {deshabilitarImprimirCuenta ? '✓ Cuenta enviada' : '🖨️ Imprimir cuenta'}
               </button>
             </div>
 
-            {accionesDeMesa}
           </div>
         </div>
       )}
@@ -1233,7 +1239,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         >
           <p className="flex items-baseline justify-between gap-2">
             <span className="text-nombre font-bold">Total</span>
-            <span className="text-total font-extrabold">{formatCOP(totalAPagar)}</span>
+            <span className={`text-total font-extrabold ${dinero}`}>{formatCOP(totalAPagar)}</span>
           </p>
 
           <fieldset>
@@ -1247,8 +1253,8 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
                   ['mixto', 'Varios medios'],
                 ] as const
               ).map(([valor, texto]) => (
-                <button key={valor} type="button" aria-pressed={tipoCobro === valor} onClick={() => setTipoCobro(valor)} className={`${botonOpcion(tipoCobro === valor)} !min-h-[56px]`}>
-                  {tipoCobro === valor ? '✓ ' : ''}
+                <button key={valor} type="button" aria-pressed={tipoCobro === valor} onClick={() => setTipoCobro(valor)} className={`${botonMetodo(valor, tipoCobro === valor)} !min-h-[64px]`}>
+                  <span aria-hidden="true">{tipoCobro === valor ? '✓' : iconoMetodo(valor)}</span>
                   {texto}
                 </button>
               ))}
@@ -1332,8 +1338,32 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
         </Dialogo>
       )}
 
-      {modalLiberarOpen && (
+      {modalLiberarOpen && subtotal > 0 && !riesgoAceptado && (
         <Dialogo
+          peligro
+          titulo="⚠ ¡Cuidado! Vas a liberar sin cobrar"
+          onCerrar={() => setModalLiberarOpen(false)}
+          pie={
+            <>
+              <button type="button" onClick={() => setModalLiberarOpen(false)} className={`${botonElegido} w-full !min-h-[64px] !text-nombre`}>
+                No, volver
+              </button>
+              <button type="button" onClick={() => setRiesgoAceptado(true)} className={botonPeligro}>
+                Sí, quiero liberarla sin cobrar
+              </button>
+            </>
+          }
+        >
+          <p className="text-nombre">La mesa {numeroMesa} debe:</p>
+          <p className="text-center text-total font-extrabold text-red-800">{formatCOP(subtotal)}</p>
+          <p className={avisoError}>Si la liberas, ese dinero NO entra a la caja. Queda registrado como no cobrado.</p>
+          <p className="text-cuerpo">Para cobrar, toca "No, volver" y después "Cobrar".</p>
+        </Dialogo>
+      )}
+
+      {modalLiberarOpen && (subtotal <= 0 || riesgoAceptado) && (
+        <Dialogo
+          peligro={subtotal > 0}
           titulo={subtotal > 0 ? `¿Liberar la mesa ${numeroMesa} sin cobrar?` : `¿Liberar la mesa ${numeroMesa}?`}
           bloqueado={liberandoMesa}
           onCerrar={() => setModalLiberarOpen(false)}
@@ -1409,6 +1439,7 @@ export const ResumenMesa: React.FC<ResumenMesaProps> = ({
 
       {modalAnularItemOpen && itemAAnular && (
         <Dialogo
+          peligro
           titulo={`¿Anular ${itemAAnular.cantidad} ${itemAAnular.nombre} de la mesa ${numeroMesa}?`}
           bloqueado={anulandoItem}
           onCerrar={() => setModalAnularItemOpen(false)}
