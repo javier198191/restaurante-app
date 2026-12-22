@@ -617,6 +617,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
       const montoCobrado = totalRapido
       setCarritoRapido([])
       setNotaRapida('')
+      setMetodoPagoRapido('efectivo')
       setVentaAbierta(false)
       setFeedbackVentaRapida({
         tipo: 'success',
@@ -790,7 +791,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
   const textoCobrarRapido = guardandoVentaRapida ? 'Cobrando...' : `Cobrar ${formatCOP(totalRapido)}`
 
   const botonVaciar = carritoRapido.length > 0 && (
-    <button type="button" onClick={() => setCarritoRapido([])} disabled={guardandoVentaRapida} className={botonPeligro}>
+    <button type="button" onClick={() => { setCarritoRapido([]); setMetodoPagoRapido('efectivo') }} disabled={guardandoVentaRapida} className={botonPeligro}>
       Vaciar
     </button>
   )

@@ -31,7 +31,7 @@ export const Caja: React.FC = () => {
   const { pendientesImprimir, pedidosRecientes, reintentar, reimprimir, loading } =
     useCajaRealtime()
 
-  const [processingId, setProcessingId] = useState<number | null>(null)
+  const [processingId, setProcessingId] = useState<string | null>(null)
   const [notification, setNotification] = useState<{
     tipo: 'success' | 'error'
     texto: string
@@ -54,13 +54,12 @@ export const Caja: React.FC = () => {
   }
 
   const handleAction = async (pedido: PedidoCaja, isReprint: boolean) => {
-    const targetId = pedido.ronda_id ?? pedido.id
     const mesa = `mesa ${pedido.mesa_numero ?? pedido.mesa_id}`
-    setProcessingId(targetId)
+    setProcessingId(llave(pedido))
     setNotification(null)
 
     try {
-      const exito = isReprint ? await reimprimir(targetId) : await reintentar(targetId)
+      const exito = isReprint ? await reimprimir(pedido) : await reintentar(pedido)
       if (exito) {
         setNotification({
           tipo: 'success',
@@ -93,7 +92,7 @@ export const Caja: React.FC = () => {
     }
   }
 
-  const imprimiendo = (pedido: PedidoCaja) => processingId === (pedido.ronda_id ?? pedido.id)
+  const imprimiendo = (pedido: PedidoCaja) => processingId === llave(pedido)
 
   // Varias comandas pueden ser del mismo pedido: la llave usa la ronda o la cuenta
   const llave = (pedido: PedidoCaja) =>

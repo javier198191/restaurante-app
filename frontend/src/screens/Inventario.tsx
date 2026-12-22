@@ -7,6 +7,7 @@ import Compras from '../components/inventario/Compras'
 import ConteoFisico from '../components/inventario/ConteoFisico'
 import OpcionesPlatos from '../components/inventario/OpcionesPlatos'
 import { sincronizarOpciones } from '../lib/opciones'
+import { guardarReceta } from '../lib/receta'
 import { invalidateMenuCache } from '../hooks/useMenu'
 import { traerTodasLasFilas } from '../lib/paginacion'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
@@ -50,6 +51,13 @@ interface FilaRecetaModal {
 
 type TabType = 'insumos' | 'compras' | 'conteo' | 'carta-recetas' | 'opciones' | 'envases' | 'auditoria'
 type TipoMovimiento = 'entrada' | 'merma' | 'ajuste_positivo' | 'ajuste_negativo'
+
+const MOTIVO_SUGERIDO: Record<TipoMovimiento, string> = {
+  entrada: 'Compra mercado',
+  merma: 'Producto dañado',
+  ajuste_positivo: '',
+  ajuste_negativo: '',
+}
 
 const UNIDADES_DISPONIBLES = ['porcion', 'und', 'g', 'kg', 'ml', 'l']
 const NOMBRES_UNIDAD: Record<string, string> = {
@@ -309,7 +317,34 @@ export const Inventario: React.FC = () => {
     }
   }, [])
 
+  // Los totales salen de TODOS los movimientos del mes, no solo de los que se listan
+  const [totalesMes, setTotalesMes] = useState<{ mermas: number; consumo: number } | null>(null)
+  const cargarTotalesMes = useCallback(async () => {
+    const hoy = new Date()
+    const desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1).toISOString()
+    try {
+      const filas = await traerTodasLasFilas<MovimientoItem>((ini, fin) =>
+        db
+          .from('movimientos_inventario')
+          .select('id, tipo, cantidad, insumos(costo_unitario)')
+          .in('tipo', ['merma', 'consumo'])
+          .gte('fecha', desde)
+          .order('id')
+          .range(ini, fin)
+      )
+      const sumar = (tipo: string) =>
+        filas
+          .filter((m) => m.tipo === tipo)
+          .reduce((acc, m) => acc + Number(m.insumos?.costo_unitario || 0) * Number(m.cantidad || 0), 0)
+      setTotalesMes({ mermas: sumar('merma'), consumo: sumar('consumo') })
+    } catch (err: unknown) {
+      console.error('Error al sumar los movimientos del mes:', err)
+      setTotalesMes(null)
+    }
+  }, [])
+
   const cargarMovimientos = useCallback(async () => {
+    void cargarTotalesMes()
     setCargandoMovimientos(true)
     try {
       const { data, error } = await db
@@ -327,7 +362,7 @@ export const Inventario: React.FC = () => {
     } finally {
       setCargandoMovimientos(false)
     }
-  }, [])
+  }, [cargarTotalesMes])
 
   useEffect(() => {
     const init = async () => {
@@ -548,8 +583,16 @@ export const Inventario: React.FC = () => {
     setInsumoSeleccionadoMov(insumo)
     setMovTipo(tipoInicial)
     setMovCantidad('1')
-    setMovMotivo(tipoInicial === 'entrada' ? 'Compra mercado' : tipoInicial === 'merma' ? 'Producto dañado' : '')
+    setMovMotivo(MOTIVO_SUGERIDO[tipoInicial])
     setModalMovimientoAbierto(true)
+  }
+
+  // Al cambiar de tipo cambia el motivo sugerido; lo que la persona escribió se respeta
+  const cambiarTipoMovimiento = (tipo: TipoMovimiento) => {
+    setMovTipo(tipo)
+    setMovMotivo((actual) =>
+      Object.values(MOTIVO_SUGERIDO).includes(actual) ? MOTIVO_SUGERIDO[tipo] : actual
+    )
   }
 
   const handleRegistrarMovimiento = async (e: React.FormEvent) => {
@@ -954,42 +997,27 @@ export const Inventario: React.FC = () => {
         productoId = prodData.id
       }
 
-      // Limpia los ingredientes anteriores de la receta
-      const { error: delError } = await (supabase as any)
-        .from('receta')
-        .delete()
-        .eq('producto_id', productoId)
-
-      if (delError) {
-        avisarError('No se pudo guardar: ' + delError.message)
-        return
-      }
-
       // Filtra solo las filas válidas que tengan un insumo_id seleccionado y Number(cantidad) > 0
-      const filasValidas = formFilasReceta.filter(
-        (f) =>
-          f.insumo_id !== '' &&
-          f.insumo_id !== null &&
-          f.insumo_id !== undefined &&
-          !isNaN(Number(f.cantidad)) &&
-          Number(f.cantidad) > 0
-      )
+      const filasValidas = formFilasReceta
+        .filter(
+          (f) =>
+            f.insumo_id !== '' &&
+            f.insumo_id !== null &&
+            f.insumo_id !== undefined &&
+            !isNaN(Number(f.cantidad)) &&
+            Number(f.cantidad) > 0
+        )
+        .map((f) => ({ insumo_id: Number(f.insumo_id), cantidad: Number(f.cantidad) }))
 
-      // Si quedan filas válidas, prepara el payload convirtiendo los valores a números explícitos
-      if (filasValidas.length > 0) {
-        const payloadReceta = filasValidas.map((f) => ({
-          producto_id: Number(productoId),
-          insumo_id: Number(f.insumo_id),
-          cantidad: Number(f.cantidad),
-          cantidad_usada: Number(f.cantidad),
-        }))
-
-        // Inserta el lote
-        const { error: recError } = await (supabase as any).from('receta').insert(payloadReceta)
-        if (recError) {
-          avisarError('No se pudo guardar: ' + recError.message)
-          return
-        }
+      try {
+        await guardarReceta(Number(productoId), filasValidas)
+      } catch (err: unknown) {
+        // El plato ya existe: volver a guardar lo edita en vez de crear otro igual
+        if (!platoEditando) setPlatoEditando({ id: productoId, ...payloadProductoBase } as Producto)
+        invalidateMenuCache()
+        await Promise.all([cargarProductos(), cargarTodasLasRecetas()])
+        avisarError(`El plato se guardó, pero la receta no quedó completa. Toca "Guardar plato" otra vez. (${mensajeDeError(err, 'Error desconocido')})`)
+        return
       }
 
       if (gruposOpciones.length > 0) {
@@ -1069,23 +1097,6 @@ export const Inventario: React.FC = () => {
     [movimientos, cumpleFiltroAuditoria]
   )
 
-  const totalPerdidoMermas = useMemo(() => {
-    return movimientos
-      .filter((m) => m.tipo === 'merma')
-      .reduce((acc, m) => {
-        const costo = Number(m.insumos?.costo_unitario || 0)
-        return acc + costo * Number(m.cantidad || 0)
-      }, 0)
-  }, [movimientos])
-
-  const totalGastadoVentas = useMemo(() => {
-    return movimientos
-      .filter((m) => m.tipo === 'consumo')
-      .reduce((acc, m) => {
-        const costo = Number(m.insumos?.costo_unitario || 0)
-        return acc + costo * Number(m.cantidad || 0)
-      }, 0)
-  }, [movimientos])
 
   // Exportación CSV / Excel contextual según la pestaña activa en Inventario
   const handleExportarPestanaInventarioCsv = async () => {
@@ -1707,12 +1718,12 @@ export const Inventario: React.FC = () => {
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className={`${panel} p-4`}>
-              <p>Perdido en mermas</p>
-              <p className="text-titulo font-extrabold text-red-800">{formatPrice(totalPerdidoMermas)}</p>
+              <p>Perdido en mermas este mes</p>
+              <p className="text-titulo font-extrabold text-red-800">{totalesMes ? formatPrice(totalesMes.mermas) : '—'}</p>
             </div>
             <div className={`${panel} p-4`}>
-              <p>Costo de lo vendido</p>
-              <p className={`text-titulo font-extrabold ${dinero}`}>{formatPrice(totalGastadoVentas)}</p>
+              <p>Costo de lo vendido este mes</p>
+              <p className={`text-titulo font-extrabold ${dinero}`}>{totalesMes ? formatPrice(totalesMes.consumo) : '—'}</p>
             </div>
           </div>
 
@@ -1960,7 +1971,7 @@ export const Inventario: React.FC = () => {
                   key={valor}
                   type="button"
                   aria-pressed={movTipo === valor}
-                  onClick={() => setMovTipo(valor)}
+                  onClick={() => cambiarTipoMovimiento(valor)}
                   className={botonOpcion(movTipo === valor)}
                 >
                   {texto}

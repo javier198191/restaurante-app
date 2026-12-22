@@ -79,8 +79,8 @@ interface RondaJoinRow {
 export interface UseCajaRealtimeResult {
   pendientesImprimir: PedidoCaja[]
   pedidosRecientes: PedidoCaja[]
-  reintentar: (id: number) => Promise<boolean>
-  reimprimir: (id: number) => Promise<boolean>
+  reintentar: (pedido: PedidoCaja) => Promise<boolean>
+  reimprimir: (pedido: PedidoCaja) => Promise<boolean>
   loading: boolean
 }
 
@@ -500,55 +500,50 @@ export function useCajaRealtime(): UseCajaRealtimeResult {
     }
   }, [claimAndPrint, claimAndPrintCuenta])
 
+  // Se recibe el pedido completo y no un número suelto: el número de una ronda puede
+  // coincidir con el de otro pedido y saldría impresa la comanda de otra mesa
+  const buscarRonda = useCallback(async (pedido: PedidoCaja): Promise<number | null> => {
+    if (pedido.ronda_id) return pedido.ronda_id
+    try {
+      const { data } = await db
+        .from<RondaJoinRow>('rondas')
+        .select('id')
+        .eq('pedido_id', pedido.id)
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      return data?.id ?? null
+    } catch {
+      return null
+    }
+  }, [])
+
   // Reintentar impresión de una ronda o cuenta pendiente
   const reintentar = useCallback(
-    async (id: number): Promise<boolean> => {
-      const pend = pendientesImprimir.find(
-        (p) => p.id === id || p.ronda_id === id || p.solicitud_id === id
-      )
-      if (pend?.tipo === 'cuenta') {
-        const targetSolicitudId = pend.solicitud_id ?? pend.id
-        return claimAndPrintCuenta(targetSolicitudId)
+    async (pedido: PedidoCaja): Promise<boolean> => {
+      if (pedido.tipo === 'cuenta') {
+        return claimAndPrintCuenta(pedido.solicitud_id ?? pedido.id)
       }
-      const targetRondaId = pend?.ronda_id ?? id
-      return claimAndPrint(targetRondaId)
+      const rondaId = await buscarRonda(pedido)
+      return rondaId ? claimAndPrint(rondaId) : false
     },
-    [pendientesImprimir, claimAndPrint, claimAndPrintCuenta]
+    [buscarRonda, claimAndPrint, claimAndPrintCuenta]
   )
 
   // Reimprimir cualquier ronda (desmarca detalle_pedido para imprimir de nuevo a través de claimAndPrint)
   const reimprimir = useCallback(
-    async (id: number): Promise<boolean> => {
-      let targetRondaId = id
-      const encontrado = pedidosRecientes.find((p) => p.id === id || p.ronda_id === id)
-      if (encontrado?.ronda_id) {
-        targetRondaId = encontrado.ronda_id
-      } else {
-        try {
-          const { data: rondaData } = await db
-            .from<RondaJoinRow>('rondas')
-            .select('id')
-            .eq('pedido_id', id)
-            .order('id', { ascending: false })
-            .limit(1)
-            .maybeSingle()
-
-          if (rondaData?.id) {
-            targetRondaId = rondaData.id
-          }
-        } catch {
-          // Fallback a id directo
-        }
-      }
+    async (pedido: PedidoCaja): Promise<boolean> => {
+      const rondaId = await buscarRonda(pedido)
+      if (!rondaId) return false
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (supabase.from('detalle_pedido') as any)
         .update({ impreso: false })
-        .eq('ronda_id', targetRondaId)
+        .eq('ronda_id', rondaId)
 
-      return claimAndPrint(targetRondaId)
+      return claimAndPrint(rondaId)
     },
-    [pedidosRecientes, claimAndPrint]
+    [buscarRonda, claimAndPrint]
   )
 
   // Carga inicial de últimos pedidos/rondas para la pantalla de caja

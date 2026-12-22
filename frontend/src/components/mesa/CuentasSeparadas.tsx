@@ -89,6 +89,7 @@ export const CuentasSeparadas: React.FC<CuentasSeparadasProps> = ({ pedidoId, me
       setElegidos({})
       setNombre('')
       setServicio(null)
+      setMetodo('efectivo')
       await onCambio()
     } catch (err: unknown) {
       setError(mensajeDeError(err, 'No se pudo cobrar esta cuenta'))
