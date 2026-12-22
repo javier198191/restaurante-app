@@ -3,7 +3,14 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError } from '../lib/errors'
 import { useMenu } from '../hooks/useMenu'
-import { avisoAtencion, avisoError, botonOpcion, botonPrincipal, botonSecundario } from '../lib/estilos'
+import {
+  avisoAtencion, avisoError, avisoOk, botonElegido, botonMetodo, botonOpcion, botonPeligro, botonPeligroLleno,
+  botonPrincipal, botonSecundario, campo, cantidadPlato, dinero, iconoMetodo, marcaNota, marcaParaLlevar, panel,
+} from '../lib/estilos'
+import Dialogo from '../components/ui/Dialogo'
+import CategoryTabs from '../components/pedido/CategoryTabs'
+import SearchBar from '../components/pedido/SearchBar'
+import ProductGrid from '../components/pedido/ProductGrid'
 import { hayPedidoSinEnviar, getRecargoEnvaseProducto } from '../hooks/useCart'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
 import type { VentaRapida, VentaRapidaItem } from '../types/database'
@@ -37,6 +44,29 @@ const MOTIVOS_ANULACION_RAPIDA = [
   'Venta registrada duplicada',
   'Otro',
 ]
+const METODOS_RAPIDOS: Array<{ id: MetodoPagoRapido; texto: string; marca: string }> = [
+  { id: 'efectivo', texto: 'Efectivo', marca: 'border-emerald-800 bg-emerald-50 text-emerald-900' },
+  { id: 'nequi', texto: 'Nequi', marca: 'border-purple-900 bg-purple-50 text-purple-900' },
+  { id: 'datafono', texto: 'Datáfono', marca: 'border-sky-900 bg-sky-50 text-sky-900' },
+]
+const metodoRapido = (id: string) => METODOS_RAPIDOS.find((m) => m.id === id) ?? METODOS_RAPIDOS[0]
+const nombreMesa = (numero: string | number) => String(numero).replace(/^mesa\s*/i, '')
+
+/** Confirmación o error que queda a la vista aunque se haya bajado en la pantalla */
+const AvisoFlotante: React.FC<{ tipo: 'success' | 'error'; texto: string; onCerrar: () => void }> = ({ tipo, texto, onCerrar }) => (
+  <div
+    role={tipo === 'error' ? 'alert' : 'status'}
+    className={`${tipo === 'success' ? avisoOk : avisoError} fixed inset-x-3 top-3 lg:top-[84px] z-50 mx-auto flex max-w-xl items-center justify-between gap-3 shadow-lg`}
+  >
+    <span>
+      {tipo === 'success' ? '✓ ' : '⚠ '}
+      {texto}
+    </span>
+    <button type="button" onClick={onCerrar} className={botonSecundario}>
+      Cerrar
+    </button>
+  </div>
+)
 
 const formatCOP = (valor: number | string | undefined | null): string => {
   const num = Number(valor) || 0
@@ -105,7 +135,8 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
   const [categoriaRapidaId, setCategoriaRapidaId] = useState<number | null>(null)
   const [carritoRapido, setCarritoRapido] = useState<ItemCarritoRapido[]>([])
   const [metodoPagoRapido, setMetodoPagoRapido] = useState<MetodoPagoRapido>('efectivo')
-  const [efectivoRecibidoRapido, setEfectivoRecibidoRapido] = useState<string>('')
+  // En el celular la venta se abre desde la barra de abajo
+  const [ventaAbierta, setVentaAbierta] = useState<boolean>(false)
   const [notaRapida, setNotaRapida] = useState<string>('')
   const [guardandoVentaRapida, setGuardandoVentaRapida] = useState<boolean>(false)
   const [feedbackVentaRapida, setFeedbackVentaRapida] = useState<{
@@ -372,13 +403,13 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
     const capacidad = Number(formMesaCapacidad)
 
     if (!numero) {
-      setFeedbackMesaAdmin({ tipo: 'error', texto: 'El identificador de la mesa es obligatorio.' })
+      setFeedbackMesaAdmin({ tipo: 'error', texto: 'Escribe el número o nombre de la mesa.' })
       return
     }
     if (isNaN(capacidad) || capacidad < 1 || capacidad > 100) {
       setFeedbackMesaAdmin({
         tipo: 'error',
-        texto: 'La capacidad debe ser un número entre 1 y 100 personas.',
+        texto: 'Los puestos van de 1 a 100.',
       })
       return
     }
@@ -401,14 +432,12 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
       setModalMesaOpen(false)
       setFeedbackMesaAdmin({
         tipo: 'success',
-        texto: mesaEditando
-          ? `✅ Mesa "${numero}" actualizada correctamente.`
-          : `✅ Mesa "${numero}" (${zona}, ${capacidad} pax) creada con éxito.`,
+        texto: mesaEditando ? `Mesa ${nombreMesa(numero)} guardada.` : `Mesa ${nombreMesa(numero)} creada.`,
       })
       await cargarMesas()
     } catch (err: unknown) {
-      const msg = mensajeDeError(err, 'Error al guardar la mesa')
-      setFeedbackMesaAdmin({ tipo: 'error', texto: `❌ ${msg}` })
+      const msg = mensajeDeError(err, 'No se pudo guardar la mesa')
+      setFeedbackMesaAdmin({ tipo: 'error', texto: msg })
     } finally {
       setGuardandoMesa(false)
     }
@@ -419,7 +448,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
     if (mesa.activa !== false && mesa.estado === 'ocupada') {
       setFeedbackMesaAdmin({
         tipo: 'error',
-        texto: `⚠️ No puedes desactivar la Mesa ${mesa.numero} mientras está ocupada.`,
+        texto: `La mesa ${nombreMesa(mesa.numero)} está ocupada. Cóbrala antes de desactivarla.`,
       })
       return
     }
@@ -439,12 +468,12 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
 
       setFeedbackMesaAdmin({
         tipo: 'success',
-        texto: `✅ Mesa "${mesa.numero}" ${nuevoEstadoActiva ? 'reactivada' : 'desactivada'}.`,
+        texto: `Mesa ${nombreMesa(mesa.numero)} ${nuevoEstadoActiva ? 'activada' : 'desactivada'}.`,
       })
       await cargarMesas()
     } catch (err: unknown) {
       const msg = mensajeDeError(err, 'No se pudo cambiar el estado de la mesa')
-      setFeedbackMesaAdmin({ tipo: 'error', texto: `❌ ${msg}` })
+      setFeedbackMesaAdmin({ tipo: 'error', texto: msg })
     }
   }
 
@@ -525,12 +554,6 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
     }
   }, [carritoRapido, productosMap])
 
-  const cambioVentaRapida = useMemo(() => {
-    const recibido = Number(efectivoRecibidoRapido) || 0
-    if (recibido <= 0) return 0
-    return recibido - totalRapido
-  }, [efectivoRecibidoRapido, totalRapido])
-
   const ventasRapidasValidas = useMemo(
     () => ventasRapidas.filter((v) => !v.anulada),
     [ventasRapidas]
@@ -545,28 +568,28 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
     if (!puedeRegistrarVentaRapida) {
       setFeedbackVentaRapida({
         tipo: 'error',
-        texto: 'Solo el cajero o administrador puede registrar ventas rápidas.',
+        texto: 'Solo el cajero o el administrador pueden cobrar ventas rápidas.',
       })
       return
     }
     if (carritoRapido.length === 0) {
       setFeedbackVentaRapida({
         tipo: 'error',
-        texto: 'Selecciona al menos un producto para registrar la venta rápida.',
+        texto: 'Toca al menos un producto.',
       })
       return
     }
     if (cajaAbierta === false || !turnoActivoId) {
       setFeedbackVentaRapida({
         tipo: 'error',
-        texto: 'No hay turno de caja abierto. Abre el turno en Control de Caja primero.',
+        texto: 'La caja está cerrada. Abre el turno en la sección Caja.',
       })
       return
     }
     if (!navigator.onLine) {
       setFeedbackVentaRapida({
         tipo: 'error',
-        texto: 'Se requiere conexión a internet para registrar el cobro en caja.',
+        texto: 'No hay internet. Cobra cuando vuelva la señal.',
       })
       return
     }
@@ -594,19 +617,16 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
       const montoCobrado = totalRapido
       setCarritoRapido([])
       setNotaRapida('')
-      setEfectivoRecibidoRapido('')
+      setVentaAbierta(false)
       setFeedbackVentaRapida({
         tipo: 'success',
-        texto: `✅ Venta rápida por ${formatCOP(montoCobrado)} (${metodoPagoRapido.toUpperCase()}) registrada sin comanda.`,
+        texto: `Venta cobrada: ${formatCOP(montoCobrado)} (${metodoRapido(metodoPagoRapido).texto}).`,
       })
 
       await cargarVentasRapidas(turnoActivoId)
     } catch (err: unknown) {
-      const msg = mensajeDeError(err, 'Error al registrar la venta rápida')
-      setFeedbackVentaRapida({
-        tipo: 'error',
-        texto: `❌ ${msg}`,
-      })
+      const msg = mensajeDeError(err, 'No se pudo cobrar la venta')
+      setFeedbackVentaRapida({ tipo: 'error', texto: msg })
     } finally {
       setGuardandoVentaRapida(false)
     }
@@ -637,12 +657,12 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
       setVentaCambiandoMetodoId(null)
       setFeedbackVentaRapida({
         tipo: 'success',
-        texto: `✅ Método de pago de la venta rápida #${venta.id} actualizado a ${nuevoMetodo.toUpperCase()}.`,
+        texto: `La venta de ${formatCOP(venta.total)} quedó pagada con ${metodoRapido(nuevoMetodo).texto}.`,
       })
       await cargarVentasRapidas(turnoActivoId)
     } catch (err: unknown) {
       const msg = mensajeDeError(err, 'No se pudo cambiar el método de pago')
-      setFeedbackVentaRapida({ tipo: 'error', texto: `❌ ${msg}` })
+      setFeedbackVentaRapida({ tipo: 'error', texto: msg })
     } finally {
       setProcesandoCambioMetodo(false)
     }
@@ -665,7 +685,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
       motivoAnularOpcion === 'Otro' ? motivoAnularLibre.trim() : motivoAnularOpcion.trim()
 
     if (motivoFinal.length < 3) {
-      setErrorAnularVenta('Indica un motivo válido de al menos 3 caracteres.')
+      setErrorAnularVenta('Escribe el motivo (mínimo 3 letras).')
       return
     }
 
@@ -682,12 +702,12 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
       setModalAnularVentaOpen(false)
       setFeedbackVentaRapida({
         tipo: 'success',
-        texto: `✅ Venta rápida #${ventaAAnular.id} anulada. Se devolvió el inventario y se descontó de caja.`,
+        texto: `Venta de ${formatCOP(ventaAAnular.total)} anulada.`,
       })
       setVentaAAnular(null)
       await cargarVentasRapidas(turnoActivoId)
     } catch (err: unknown) {
-      const msg = mensajeDeError(err, 'No se pudo anular la venta rápida')
+      const msg = mensajeDeError(err, 'No se pudo anular la venta')
       setErrorAnularVenta(msg)
     } finally {
       setAnulandoVentaRapida(false)
@@ -762,6 +782,82 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
     ...(isAdmin ? [{ id: 'admin-mesas' as const, texto: 'Editar mesas' }] : []),
   ]
 
+  // Si se quitó todo, la ventana de la venta no debe volver a abrirse sola
+  if (ventaAbierta && carritoRapido.length === 0) setVentaAbierta(false)
+
+  const unidadesRapidas = carritoRapido.reduce((acc, i) => acc + i.cantidad, 0)
+  const cobroDeshabilitado = guardandoVentaRapida || carritoRapido.length === 0 || cajaAbierta === false
+  const textoCobrarRapido = guardandoVentaRapida ? 'Cobrando...' : `Cobrar ${formatCOP(totalRapido)}`
+
+  const botonVaciar = carritoRapido.length > 0 && (
+    <button type="button" onClick={() => setCarritoRapido([])} disabled={guardandoVentaRapida} className={botonPeligro}>
+      Vaciar
+    </button>
+  )
+
+  const lineasVenta = carritoRapido.map((item) => {
+    const prod = productosMap.get(item.producto_id)
+    const nombre = prod?.nombre || 'Producto'
+    const recargo = getRecargoEnvaseProducto(prod)
+    const unitario = (prod?.precio || 0) + (item.es_para_llevar ? recargo : 0)
+
+    return (
+      <li key={item.producto_id} className="flex flex-col gap-2 py-3">
+        <div className="flex items-start gap-3">
+          <span className={cantidadPlato}>{item.cantidad}</span>
+          <p className="min-w-0 flex-1 break-words text-nombre font-bold">{nombre}</p>
+          <p className={`whitespace-nowrap text-nombre font-bold ${dinero}`}>{formatCOP(unitario * item.cantidad)}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => restarDelCarritoRapido(item.producto_id)} aria-label={`Quitar uno de ${nombre}`} className={`${botonSecundario} !w-14 !text-titulo`}>
+            –
+          </button>
+          <button type="button" onClick={() => agregarAlCarritoRapido(item.producto_id)} aria-label={`Agregar uno de ${nombre}`} className={`${botonSecundario} !w-14 !text-titulo`}>
+            +
+          </button>
+          {recargo > 0 && (
+            <button type="button" aria-pressed={item.es_para_llevar} onClick={() => toggleEnvaseCarritoRapido(item.producto_id)} className={botonOpcion(item.es_para_llevar)}>
+              {item.es_para_llevar ? '✓ ' : ''}Para llevar
+            </button>
+          )}
+        </div>
+      </li>
+    )
+  })
+
+  const notaDeVenta = (
+    <input type="text" value={notaRapida} onChange={(e) => setNotaRapida(e.target.value)} aria-label="Nota" placeholder="Nota (opcional)" className={`${campo} shrink-0`} />
+  )
+
+  const medios = (
+    <fieldset>
+      <legend className="sr-only">¿Cómo paga?</legend>
+      <div className="grid grid-cols-3 gap-2">
+        {METODOS_RAPIDOS.map((m) => (
+          <button key={m.id} type="button" aria-pressed={metodoPagoRapido === m.id} onClick={() => setMetodoPagoRapido(m.id)} className={`${botonMetodo(m.id, metodoPagoRapido === m.id)} !min-h-[64px] !flex-col !gap-0 !px-1`}>
+            <span aria-hidden="true">{metodoPagoRapido === m.id ? '✓' : iconoMetodo(m.id)}</span>
+            {m.texto}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  )
+
+  const totalVenta = (
+    <div className="flex flex-col gap-1">
+      {envasesRapido > 0 && (
+        <p className="flex justify-between gap-2 text-min">
+          <span>Productos {formatCOP(subtotalRapido)}</span>
+          <span>Envases {formatCOP(envasesRapido)}</span>
+        </p>
+      )}
+      <p className="flex items-baseline justify-between gap-2">
+        <span className="text-nombre font-bold">Total</span>
+        <span className={`text-total font-extrabold ${dinero}`}>{formatCOP(totalRapido)}</span>
+      </p>
+    </div>
+  )
+
   return (
     <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 text-left flex flex-col gap-4 text-slate-900">
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -781,17 +877,17 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
           )}
         </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              void cargarMesas()
-              void verificarEstadoCaja()
-            }}
-            title={`Última actualización: ${lastUpdated.toLocaleTimeString()}`}
-            className={botonSecundario}
-          >
-            Actualizar
-          </button>
+        <button
+          type="button"
+          onClick={() => {
+            void cargarMesas()
+            void verificarEstadoCaja()
+          }}
+          title={`Última actualización: ${lastUpdated.toLocaleTimeString()}`}
+          className={`${botonSecundario} ml-auto`}
+        >
+          Actualizar
+        </button>
         <div className="order-last flex w-full gap-2 flex-wrap sm:w-auto">
           {secciones.length > 1 &&
             secciones.map((sec) => (
@@ -905,1047 +1001,352 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
             </div>
           )}
         </>
-      ) : (
-        /* Venta rápida y edición de mesas conservan por ahora su diseño oscuro */
-        <div className="rounded-2xl bg-slate-900 p-3 sm:p-4 text-slate-100 [color-scheme:dark] flex flex-col gap-4">
-          {seccionActiva === 'admin-mesas' && isAdmin ? (
-        /* ========================================================================= */
-        /* APARTADO 3: ADMINISTRACIÓN DE MESAS (EXCLUSIVO ADMIN) */
-        /* ========================================================================= */
-        <div className="flex flex-col gap-6">
-          {feedbackMesaAdmin && (
-            <div
-              role="alert"
-              className={`p-4 rounded-2xl text-sm font-semibold flex items-center justify-between gap-3 shadow-lg animate-in fade-in ${
-                feedbackMesaAdmin.tipo === 'success'
-                  ? 'bg-emerald-950/80 border border-emerald-500 text-emerald-200'
-                  : 'bg-rose-950/80 border border-rose-500 text-rose-200'
-              }`}
-            >
-              <span>{feedbackMesaAdmin.texto}</span>
-              <button
-                type="button"
-                onClick={() => setFeedbackMesaAdmin(null)}
-                className="text-xs px-2.5 py-1 rounded-lg bg-black/40 hover:bg-black/60 text-white font-bold"
-              >
-                ✕
-              </button>
-            </div>
+      ) : seccionActiva === 'admin-mesas' && isAdmin ? (
+        <>
+          {feedbackMesaAdmin && !modalMesaOpen && (
+            <AvisoFlotante {...feedbackMesaAdmin} onCerrar={() => setFeedbackMesaAdmin(null)} />
           )}
 
-          {/* Barra superior de Gestión de Mesas */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-800/70 p-4 rounded-2xl border border-slate-700">
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setFiltroEstadoAdminMesas('todas')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroEstadoAdminMesas === 'todas'
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Todas ({mesas.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroEstadoAdminMesas('activas')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroEstadoAdminMesas === 'activas'
-                    ? 'bg-emerald-600 text-white shadow'
-                    : 'bg-slate-900 text-emerald-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Activas ({mesasActivas.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroEstadoAdminMesas('inactivas')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroEstadoAdminMesas === 'inactivas'
-                    ? 'bg-slate-700 text-white shadow'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Desactivadas ({mesas.length - mesasActivas.length})
-              </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['todas', 'Todas', mesas.length],
+                  ['activas', 'Activas', mesasActivas.length],
+                  ['inactivas', 'Desactivadas', mesas.length - mesasActivas.length],
+                ] as const
+              ).map(([valor, texto, cuantas]) => (
+                <button key={valor} type="button" aria-pressed={filtroEstadoAdminMesas === valor} onClick={() => setFiltroEstadoAdminMesas(valor)} className={botonOpcion(filtroEstadoAdminMesas === valor)}>
+                  {texto} ({cuantas})
+                </button>
+              ))}
             </div>
-
-            <button
-              type="button"
-              onClick={abrirModalCrearMesa}
-              className="min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 active:scale-95 text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-indigo-600/30 transition-all cursor-pointer flex items-center justify-center gap-2"
-            >
-              <span>➕</span>
-              <span>Nueva Mesa</span>
+            <button type="button" onClick={abrirModalCrearMesa} className={`${botonElegido} w-full sm:w-auto`}>
+              + Nueva mesa
             </button>
           </div>
 
           {mesasAdminFiltradas.length === 0 ? (
-            <div className="text-center py-16 px-4 rounded-3xl bg-slate-800/40 border border-slate-800">
-              <span className="text-5xl">🪑</span>
-              <h3 className="text-slate-200 font-bold text-lg mt-3">
-                No hay mesas en este filtro
-              </h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Usa el botón &quot;Nueva Mesa&quot; para registrar las mesas del salón, terraza o barra.
-              </p>
-            </div>
+            <p className="py-16 text-center text-nombre font-bold">No hay mesas aquí.</p>
           ) : (
-            <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="bg-slate-800/80 border-b border-slate-700 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                      <th className="py-3.5 px-4">Mesa</th>
-                      <th className="py-3.5 px-4">Zona</th>
-                      <th className="py-3.5 px-4 text-center">Capacidad</th>
-                      <th className="py-3.5 px-4 text-center">Ocupación</th>
-                      <th className="py-3.5 px-4 text-center">Visibilidad</th>
-                      <th className="py-3.5 px-4 text-center">Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60">
-                    {mesasAdminFiltradas.map((m) => {
-                      const estaActiva = m.activa !== false
-                      const estaOcupada = m.estado === 'ocupada'
-                      return (
-                        <tr
-                          key={m.id}
-                          className={`hover:bg-slate-800/40 transition-colors ${
-                            !estaActiva ? 'opacity-55 bg-slate-950/40' : ''
-                          }`}
-                        >
-                          <td className="py-3.5 px-4 font-black text-white">
-                            {String(m.numero).toLowerCase().startsWith('mesa')
-                              ? m.numero
-                              : `Mesa ${m.numero}`}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300">
-                              {m.zona || 'Salón'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-center font-bold text-slate-200">
-                            👥 {m.capacidad} pax
-                          </td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span
-                              className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                                estaOcupada
-                                  ? 'bg-rose-950 text-rose-300 border-rose-700/50'
-                                  : 'bg-emerald-950 text-emerald-300 border-emerald-700/50'
-                              }`}
-                            >
-                              {estaOcupada ? 'Ocupada' : 'Libre'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span
-                              className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                                estaActiva
-                                  ? 'bg-blue-950 text-blue-300 border-blue-700/50'
-                                  : 'bg-slate-800 text-slate-400 border-slate-700'
-                              }`}
-                            >
-                              {estaActiva ? 'Activa en mapa' : 'Desactivada'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => abrirModalEditarMesa(m)}
-                                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-bold transition-all cursor-pointer"
-                              >
-                                ✏️ Editar
-                              </button>
-                              <button
-                                type="button"
-                                disabled={estaActiva && estaOcupada}
-                                title={
-                                  estaActiva && estaOcupada
-                                    ? 'No se puede desactivar mientras esté ocupada'
-                                    : estaActiva
-                                      ? 'Desactivar mesa'
-                                      : 'Reactivar mesa'
-                                }
-                                onClick={() => void handleToggleActivaMesa(m)}
-                                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                              >
-                                {estaActiva ? 'Desactivar' : 'Activar'}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {mesasAdminFiltradas.map((m) => {
+                const estaActiva = m.activa !== false
+                const estaOcupada = m.estado === 'ocupada'
+                return (
+                  <li key={m.id} className={`flex flex-col justify-between gap-3 rounded-2xl border p-3 ${estaActiva ? 'border-slate-300 bg-white' : 'border-slate-500 bg-slate-200'}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="break-words text-nombre font-extrabold">Mesa {nombreMesa(m.numero)}</p>
+                        <p className="text-cuerpo">
+                          {m.zona || 'Salón'}, {m.capacidad} puestos
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className={`rounded-lg px-2 py-0.5 text-min font-bold ${estaOcupada ? 'bg-indigo-900 text-white' : 'bg-emerald-200 text-emerald-950'}`}>
+                          {estaOcupada ? 'Ocupada' : '✓ Libre'}
+                        </span>
+                        {!estaActiva && <span className="rounded-lg bg-slate-800 px-2 py-0.5 text-min font-bold text-white">Desactivada</span>}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => abrirModalEditarMesa(m)} className={botonSecundario}>
+                        Editar
+                      </button>
+                      <button type="button" disabled={estaActiva && estaOcupada} onClick={() => void handleToggleActivaMesa(m)} className={botonSecundario}>
+                        {estaActiva ? 'Desactivar' : 'Activar'}
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
           )}
-        </div>
+        </>
       ) : (
-        /* ========================================================================= */
-        /* APARTADO 2: VENTA RÁPIDA (SIN MESA Y SIN COMANDA A COCINA) */
-        /* ========================================================================= */
-        <div className="flex flex-col gap-6">
-          {feedbackVentaRapida && (
-            <div
-              role="alert"
-              className={`p-4 rounded-2xl text-sm font-semibold flex items-center justify-between gap-3 shadow-lg animate-in fade-in ${
-                feedbackVentaRapida.tipo === 'success'
-                  ? 'bg-emerald-950/80 border border-emerald-500 text-emerald-200'
-                  : 'bg-rose-950/80 border border-rose-500 text-rose-200'
-              }`}
-            >
-              <span>{feedbackVentaRapida.texto}</span>
-              <button
-                type="button"
-                onClick={() => setFeedbackVentaRapida(null)}
-                className="text-xs px-2.5 py-1 rounded-lg bg-black/40 hover:bg-black/60 text-white font-bold"
-              >
-                ✕
-              </button>
-            </div>
+        /* Venta rápida: se cobra sin mesa y sin comanda */
+        <div className={`flex flex-col gap-4 ${carritoRapido.length > 0 ? 'pb-20 lg:pb-0' : ''}`}>
+          {feedbackVentaRapida && !(ventaAbierta && feedbackVentaRapida.tipo === 'error') && (
+            <AvisoFlotante {...feedbackVentaRapida} onCerrar={() => setFeedbackVentaRapida(null)} />
           )}
 
-          {/* Panel de Nueva Venta Rápida (exclusivo Cajero y Admin) */}
-          {puedeRegistrarVentaRapida ? (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Columna izquierda: Catálogo rápido de productos */}
-              <div className="lg:col-span-7 bg-slate-800/70 border border-slate-700 rounded-3xl p-4 sm:p-5 flex flex-col gap-4 shadow-xl">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div>
-                    <h2 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-                      <span>⚡</span>
-                      <span>Seleccionar Productos</span>
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      Toca los productos para sumarlos. No ocupa mesa ni imprime comanda en cocina.
-                    </p>
-                  </div>
+          {puedeRegistrarVentaRapida && (
+            <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_420px] lg:gap-4">
+              <div className="flex min-w-0 flex-col gap-2">
+                <div>
+                  <SearchBar searchQuery={busquedaRapida} onSearchChange={setBusquedaRapida} placeholder="Buscar producto" />
+                  <CategoryTabs categorias={categorias} selectedCategoriaId={categoriaRapidaId} onSelectCategoria={setCategoriaRapidaId} />
                 </div>
-
-                {/* Buscador rápido */}
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
-                    🔍
-                  </span>
-                  <input
-                    type="text"
-                    value={busquedaRapida}
-                    onChange={(e) => setBusquedaRapida(e.target.value)}
-                    placeholder="Buscar bebida o producto (ej. Gaseosa, Agua, Jugo...)"
-                    className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
-                {/* Filtro rápido de categorías */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  <button
-                    type="button"
-                    onClick={() => setCategoriaRapidaId(null)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                      categoriaRapidaId === null
-                        ? 'bg-emerald-600 text-white shadow'
-                        : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                    }`}
-                  >
-                    Todos
-                  </button>
-                  {categorias.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setCategoriaRapidaId(cat.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                        categoriaRapidaId === cat.id
-                          ? 'bg-emerald-600 text-white shadow'
-                          : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                      }`}
-                    >
-                      {cat.nombre}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Grid compacto de productos */}
                 {loadingMenu && productos.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400 text-sm">
-                    Cargando productos del menú...
-                  </div>
-                ) : productosFiltradosRapida.length === 0 ? (
-                  <div className="py-12 text-center text-slate-400 text-xs">
-                    No se encontraron productos disponibles con ese filtro.
-                  </div>
+                  <p className="py-16 text-center text-nombre font-bold">Cargando la carta...</p>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-[380px] overflow-y-auto pr-1">
-                    {productosFiltradosRapida.map((prod) => {
-                      const enCarrito = carritoRapido.find((i) => i.producto_id === prod.id)
-                      const recargoEnv = getRecargoEnvaseProducto(prod)
-                      return (
-                        <button
-                          key={prod.id}
-                          type="button"
-                          onClick={() => agregarAlCarritoRapido(prod.id)}
-                          className={`relative p-3 rounded-2xl border text-left transition-all active:scale-95 flex flex-col justify-between min-h-[88px] cursor-pointer ${
-                            enCarrito
-                              ? 'bg-emerald-950/40 border-emerald-500 shadow-md'
-                              : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-500'
-                          }`}
-                        >
-                          {enCarrito && (
-                            <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-black">
-                              x{enCarrito.cantidad}
-                            </span>
-                          )}
-                          <span className="font-bold text-slate-100 text-xs sm:text-sm pr-6 line-clamp-2">
-                            {prod.nombre}
-                          </span>
-                          <div className="mt-2 flex items-baseline justify-between gap-1">
-                            <span className="text-emerald-400 font-extrabold text-xs sm:text-sm font-mono">
-                              {formatCOP(prod.precio)}
-                            </span>
-                            {recargoEnv > 0 && (
-                              <span className="text-[10px] text-amber-300 font-semibold">
-                                +🥡{formatCOP(recargoEnv)}
-                              </span>
-                            )}
-                          </div>
-                        </button>
-                      )
-                    })}
+                  <div className="[&>div]:!pb-0">
+                    <ProductGrid productos={productosFiltradosRapida} onAddToCart={agregarAlCarritoRapido} cartItems={carritoRapido.map((i) => ({ ...i, clave: String(i.producto_id), opciones: [] }))} />
                   </div>
                 )}
               </div>
 
-              {/* Columna derecha: Resumen, Forma de Pago y Botón Cobrar */}
-              <form
-                onSubmit={handleRegistrarVentaRapida}
-                className="lg:col-span-5 bg-slate-800/90 border border-slate-700 rounded-3xl p-4 sm:p-5 flex flex-col justify-between gap-4 shadow-xl"
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between border-b border-slate-700 pb-3">
-                    <h3 className="text-base font-black text-white flex items-center gap-2">
-                      <span>🧾</span>
-                      <span>Cobro Directo</span>
-                    </h3>
-                    {carritoRapido.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setCarritoRapido([])}
-                        className="text-xs text-rose-400 hover:text-rose-300 font-bold"
-                      >
-                        Vaciar
-                      </button>
-                    )}
-                  </div>
-
-                  {carritoRapido.length === 0 ? (
-                    <div className="py-10 px-4 rounded-2xl bg-slate-900/60 border border-slate-800 text-center">
-                      <span className="text-3xl block mb-2">🥤</span>
-                      <p className="text-xs text-slate-400">
-                        Toca los productos de la izquierda (ej. gaseosas, jugos o platos para llevar) para armar la venta rápida.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                      {carritoRapido.map((item) => {
-                        const prod = productosMap.get(item.producto_id)
-                        const nombre = prod?.nombre || `Producto #${item.producto_id}`
-                        const precioBase = prod?.precio || 0
-                        const recargoDisp = getRecargoEnvaseProducto(prod)
-                        const recargoActivo = item.es_para_llevar ? recargoDisp : 0
-                        const totalLinea = (precioBase + recargoActivo) * item.cantidad
-
-                        return (
-                          <div
-                            key={item.producto_id}
-                            className="p-2.5 rounded-xl bg-slate-900 border border-slate-700/80 flex flex-col gap-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <span className="text-xs sm:text-sm font-bold text-white block truncate">
-                                  {nombre}
-                                </span>
-                                <span className="text-[11px] text-slate-400 font-mono">
-                                  {formatCOP(precioBase)} c/u
-                                  {recargoActivo > 0 ? ` + envase ${formatCOP(recargoActivo)}` : ''} ={' '}
-                                  <strong className="text-emerald-400">{formatCOP(totalLinea)}</strong>
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => restarDelCarritoRapido(item.producto_id)}
-                                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-black text-sm"
-                                >
-                                  –
-                                </button>
-                                <span className="w-6 text-center font-black text-white text-xs">
-                                  {item.cantidad}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => agregarAlCarritoRapido(item.producto_id)}
-                                  className="w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-
-                            {recargoDisp > 0 && (
-                              <div className="flex items-center justify-between pt-1 border-t border-slate-800/80">
-                                <span className="text-[11px] text-slate-400">
-                                  Envase ({prod?.envases?.nombre || 'Para llevar'}):
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleEnvaseCarritoRapido(item.producto_id)}
-                                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold border transition-all ${
-                                    item.es_para_llevar
-                                      ? 'bg-amber-500 text-slate-950 border-amber-300'
-                                      : 'bg-slate-800 text-slate-400 border-slate-700'
-                                  }`}
-                                >
-                                  {item.es_para_llevar
-                                    ? `🥡 Con envase (+${formatCOP(recargoDisp)})`
-                                    : 'Sin envase ($0)'}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-
-                  {/* Forma de Pago */}
-                  <div>
-                    <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-300 mb-1.5">
-                      Forma de Pago *
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setMetodoPagoRapido('efectivo')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                          metodoPagoRapido === 'efectivo'
-                            ? 'bg-emerald-600 text-white border-emerald-400 shadow-md'
-                            : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
-                        }`}
-                      >
-                        💵 Efectivo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMetodoPagoRapido('nequi')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                          metodoPagoRapido === 'nequi'
-                            ? 'bg-purple-600 text-white border-purple-400 shadow-md'
-                            : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
-                        }`}
-                      >
-                        📱 Nequi
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMetodoPagoRapido('datafono')}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer ${
-                          metodoPagoRapido === 'datafono'
-                            ? 'bg-blue-600 text-white border-blue-400 shadow-md'
-                            : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
-                        }`}
-                      >
-                        💳 Datáfono
-                      </button>
-                    </div>
-                  </div>
-
-                  {metodoPagoRapido === 'efectivo' && totalRapido > 0 && (
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-700/80 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-400">
-                          Efectivo recibido (opcional):
-                        </span>
-                        <input
-                          type="number"
-                          step="100"
-                          min="0"
-                          value={efectivoRecibidoRapido}
-                          onChange={(e) => setEfectivoRecibidoRapido(e.target.value)}
-                          placeholder={String(totalRapido)}
-                          className="w-32 px-2.5 py-1 bg-slate-800 border border-slate-700 rounded-lg text-right text-xs font-mono font-bold text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                        />
-                      </div>
-                      {Number(efectivoRecibidoRapido) >= totalRapido && (
-                        <div className="flex justify-between text-xs font-bold text-emerald-400 pt-1 border-t border-slate-800">
-                          <span>Cambio a devolver:</span>
-                          <span className="font-mono">{formatCOP(cambioVentaRapida)}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div>
-                    <input
-                      type="text"
-                      value={notaRapida}
-                      onChange={(e) => setNotaRapida(e.target.value)}
-                      placeholder="Nota opcional (ej. Para llevar en bolsa, cliente mostrador...)"
-                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                    />
-                  </div>
+              {/* En el computador la venta queda fija a la derecha */}
+              <form onSubmit={handleRegistrarVentaRapida} className={`${panel} sticky top-[84px] hidden h-[calc(100dvh-168px)] min-h-[540px] flex-col gap-3 self-start p-4 lg:flex`}>
+                <div className="flex min-h-[48px] items-center justify-between gap-2">
+                  <h2 className="text-nombre font-extrabold">Venta</h2>
+                  {botonVaciar}
                 </div>
-
-                {/* Totales y Botón de Cobro */}
-                <div className="pt-3 border-t border-slate-700 space-y-3">
-                  {envasesRapido > 0 && (
-                    <div className="text-xs space-y-1 text-slate-300">
-                      <div className="flex justify-between">
-                        <span>Productos:</span>
-                        <span className="font-mono">{formatCOP(subtotalRapido)}</span>
-                      </div>
-                      <div className="flex justify-between text-amber-300 font-bold">
-                        <span>🥡 Envases para llevar:</span>
-                        <span className="font-mono">+{formatCOP(envasesRapido)}</span>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-sm font-bold text-slate-300">Total a cobrar:</span>
-                    <span className="text-2xl font-black text-emerald-400 font-mono">
-                      {formatCOP(totalRapido)}
-                    </span>
+                {carritoRapido.length === 0 ? (
+                  <p className="flex-1 pt-8 text-center text-cuerpo text-slate-700">Toca un producto para agregarlo</p>
+                ) : (
+                  <div className="min-h-0 flex-1 overflow-y-auto border-t border-slate-300">
+                    <ul className="divide-y divide-slate-300">{lineasVenta}</ul>
+                    {notaDeVenta}
                   </div>
-
-                  <button
-                    type="submit"
-                    disabled={
-                      guardandoVentaRapida ||
-                      carritoRapido.length === 0 ||
-                      cajaAbierta === false
-                    }
-                    className="w-full min-h-[50px] py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-[0.98] text-white font-black text-sm shadow-lg shadow-emerald-950/50 transition-all disabled:bg-slate-700 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center gap-2"
-                  >
-                    {guardandoVentaRapida ? (
-                      <span>Registrando venta...</span>
-                    ) : (
-                      <span>⚡ Registrar Venta Rápida ({formatCOP(totalRapido)})</span>
-                    )}
+                )}
+                <div className="flex flex-col gap-3 border-t-2 border-dashed border-slate-500 pt-3">
+                  {medios}
+                  {totalVenta}
+                  <button type="submit" disabled={cobroDeshabilitado} className={botonPrincipal}>
+                    {textoCobrarRapido}
                   </button>
                 </div>
               </form>
             </div>
-          ) : (
-            <div className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700 text-xs sm:text-sm text-slate-300 flex items-center gap-3">
-              <span className="text-xl">ℹ️</span>
-              <span>
-                El registro y cobro de <strong>Ventas Rápidas</strong> lo realiza el <strong>Cajero</strong> o <strong>Administrador</strong>. Abajo puedes consultar las ventas rápidas registradas en el turno actual.
-              </span>
-            </div>
           )}
 
-          {/* LISTA DE VENTAS RÁPIDAS DEL TURNO ACTIVO (CON CORRECCIÓN, ANULACIÓN Y EXPORTACIÓN CSV) */}
-          <div className="bg-slate-800/70 border border-slate-700 rounded-3xl overflow-hidden shadow-xl">
-            <div className="p-4 sm:p-5 border-b border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h3 className="text-lg font-black text-white flex items-center gap-2">
-                  <span>📋</span>
-                  <span>Lista de Ventas Rápidas del Turno</span>
-                </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-600/40 text-emerald-300 text-xs font-bold">
-                  {ventasRapidasValidas.length} activa{ventasRapidasValidas.length !== 1 ? 's' : ''}
-                </span>
-                {ventasRapidas.length > ventasRapidasValidas.length && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-rose-950 border border-rose-600/40 text-rose-300 text-xs font-bold">
-                    {ventasRapidas.length - ventasRapidasValidas.length} anulada
-                    {ventasRapidas.length - ventasRapidasValidas.length !== 1 ? 's' : ''}
-                  </span>
+          <section className={panel}>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-300 p-4">
+              <div>
+                <h2 className="text-nombre font-extrabold">Ventas rápidas del turno</h2>
+                {ventasRapidas.length > 0 && (
+                  <p className="text-cuerpo">
+                    {ventasRapidasValidas.length} {ventasRapidasValidas.length === 1 ? 'venta' : 'ventas'}:{' '}
+                    <strong className={`text-nombre ${dinero}`}>{formatCOP(totalAcumuladoVentasRapidas)}</strong>
+                    {ventasRapidas.length > ventasRapidasValidas.length &&
+                      `, ${ventasRapidas.length - ventasRapidasValidas.length} anulada${ventasRapidas.length - ventasRapidasValidas.length !== 1 ? 's' : ''}`}
+                  </p>
                 )}
               </div>
-
-              <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-xs text-slate-400">
-                  Total válido:{' '}
-                  <strong className="text-emerald-400 font-mono text-sm">
-                    {formatCOP(totalAcumuladoVentasRapidas)}
-                  </strong>
-                </span>
-
-                {ventasRapidas.length > 0 && puedeRegistrarVentaRapida && (
-                  <button
-                    type="button"
-                    onClick={handleExportarVentasRapidasCsv}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>📥</span>
-                    <span>Exportar CSV / Excel</span>
-                  </button>
-                )}
-              </div>
+              {ventasRapidas.length > 0 && puedeRegistrarVentaRapida && (
+                <button type="button" onClick={handleExportarVentasRapidasCsv} className={botonSecundario}>
+                  Descargar en Excel
+                </button>
+              )}
             </div>
 
             {loadingVentasRapidas ? (
-              <div className="py-12 text-center text-slate-400 text-sm">
-                Cargando ventas rápidas del turno...
-              </div>
+              <p className="py-10 text-center text-cuerpo font-bold">Cargando las ventas...</p>
             ) : !turnoActivoId ? (
-              <div className="py-12 text-center text-slate-400 px-4">
-                <span className="text-3xl block mb-2">🔒</span>
-                <p className="text-sm font-semibold text-slate-300">
-                  No hay un turno de caja abierto actualmente
-                </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Al abrir el turno en Control de Caja, aquí aparecerán todas las ventas rápidas del día.
-                </p>
-              </div>
+              <p className="px-4 py-10 text-center text-cuerpo font-bold">No hay turno de caja abierto.</p>
             ) : ventasRapidas.length === 0 ? (
-              <div className="py-12 text-center text-slate-400 px-4">
-                <span className="text-3xl block mb-2">⚡</span>
-                <p className="text-sm font-semibold text-slate-300">
-                  Aún no hay ventas rápidas en este turno
-                </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Las ventas directas sin mesa (como gaseosas para llevar) aparecerán listadas aquí.
-                </p>
-              </div>
+              <p className="px-4 py-10 text-center text-cuerpo font-bold">Todavía no hay ventas rápidas en este turno.</p>
             ) : (
-              <div className="divide-y divide-slate-700/60">
+              <ul className="divide-y divide-slate-300">
                 {ventasRapidas.map((venta) => {
                   const esAnulada = Boolean(venta.anulada)
                   const cambiandoEsteMetodo = ventaCambiandoMetodoId === venta.id
-
-                  const badgeMetodo =
-                    venta.metodo_pago === 'nequi'
-                      ? 'bg-purple-950 text-purple-300 border-purple-700/50'
-                      : venta.metodo_pago === 'datafono'
-                        ? 'bg-blue-950 text-blue-300 border-blue-700/50'
-                        : 'bg-emerald-950 text-emerald-300 border-emerald-700/50'
-
-                  const labelMetodo =
-                    venta.metodo_pago === 'nequi'
-                      ? '📱 Nequi'
-                      : venta.metodo_pago === 'datafono'
-                        ? '💳 Datáfono'
-                        : '💵 Efectivo'
+                  const metodo = metodoRapido(venta.metodo_pago)
 
                   return (
-                    <div
-                      key={venta.id}
-                      className={`p-4 sm:px-5 transition-colors flex flex-col gap-2.5 ${
-                        esAnulada
-                          ? 'bg-rose-950/15 opacity-75'
-                          : 'hover:bg-slate-700/25'
-                      }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2.5 flex-wrap">
-                            <span className="font-mono text-xs font-black px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
-                              #{venta.id}
+                    <li key={venta.id} className={`flex flex-col gap-3 p-4 ${esAnulada ? 'bg-slate-100' : ''}`}>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 flex-col items-start gap-1">
+                          <p className="flex flex-wrap items-center gap-2 text-cuerpo font-bold">
+                            {formatHora(venta.created_at)}
+                            <span className={`rounded-lg border-2 px-2 py-0.5 text-min ${metodo.marca}`}>
+                              <span aria-hidden="true">{iconoMetodo(metodo.id)}</span> {metodo.texto}
                             </span>
-                            <span className="text-xs text-slate-400 font-semibold">
-                              🕒 {formatHora(venta.created_at)}
-                            </span>
-                            <span
-                              className={`text-xs font-extrabold px-2.5 py-0.5 rounded-full border ${badgeMetodo}`}
-                            >
-                              {labelMetodo}
-                            </span>
-                            {esAnulada && (
-                              <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-600/60">
-                                🚫 ANULADA
-                              </span>
-                            )}
-                            {venta.cajero_nombre && (
-                              <span className="text-[11px] text-slate-500">
-                                por {venta.cajero_nombre}
-                              </span>
-                            )}
-                          </div>
-
-                          {venta.items && venta.items.length > 0 ? (
-                            <div className="text-sm text-slate-200 font-semibold flex items-center gap-2 flex-wrap pt-0.5">
-                              {venta.items.map((it, idx) => (
-                                <span
-                                  key={idx}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-900/80 border border-slate-700/80 text-xs ${
-                                    esAnulada ? 'line-through text-slate-400' : ''
-                                  }`}
-                                >
-                                  <strong className="text-white">{it.cantidad}x</strong>
-                                  <span>{it.nombre}</span>
-                                  {it.recargo_envase > 0 && (
-                                    <span className="text-amber-300 font-bold">
-                                      (+🥡{formatCOP(it.recargo_envase)})
-                                    </span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          ) : null}
-
-                          {venta.nota && (
-                            <p className="text-xs text-slate-400 italic">* {venta.nota}</p>
-                          )}
-
+                            {esAnulada && <span className="rounded-lg bg-red-800 px-2 py-0.5 text-min text-white">✕ Anulada</span>}
+                          </p>
+                          {(venta.items || []).map((it, idx) => (
+                            <p key={idx} className={`break-words text-cuerpo ${esAnulada ? 'line-through' : ''}`}>
+                              <strong>{it.cantidad} ×</strong> {it.nombre}
+                              {it.recargo_envase > 0 && <span className={`${marcaParaLlevar} ml-2`}>🥡 {formatCOP(it.recargo_envase)}</span>}
+                            </p>
+                          ))}
+                          {venta.nota && <p className={marcaNota}>{venta.nota}</p>}
                           {esAnulada && venta.motivo_anulacion && (
-                            <p className="text-xs text-rose-300 font-semibold">
-                              Motivo anulación: {venta.motivo_anulacion}
-                              {venta.anulada_por_nombre
-                                ? ` (por ${venta.anulada_por_nombre})`
-                                : ''}
+                            <p className="text-cuerpo font-bold text-red-800">
+                              {venta.motivo_anulacion}
+                              {venta.anulada_por_nombre ? ` (${venta.anulada_por_nombre})` : ''}
                             </p>
                           )}
+                          {venta.cajero_nombre && <p className="break-all text-min text-slate-700">Cobró {venta.cajero_nombre}</p>}
                         </div>
-
-                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                          <div className="text-left sm:text-right">
-                            <span
-                              className={`text-lg font-black font-mono block ${
-                                esAnulada
-                                  ? 'text-rose-400/80 line-through'
-                                  : 'text-emerald-400'
-                              }`}
-                            >
-                              {formatCOP(venta.total)}
-                            </span>
-                            {venta.total_envases > 0 && !esAnulada && (
-                              <span className="text-[11px] text-amber-300 font-semibold block">
-                                Incluye {formatCOP(venta.total_envases)} envases
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Acciones de corrección y anulación para Cajero / Admin */}
-                          {puedeRegistrarVentaRapida && !esAnulada && (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setVentaCambiandoMetodoId(
-                                    cambiandoEsteMetodo ? null : venta.id
-                                  )
-                                }
-                                title="Corregir método de pago"
-                                className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-bold transition-all cursor-pointer"
-                              >
-                                🔄 Pago
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => abrirModalAnularVentaRapida(venta)}
-                                title="Anular venta rápida y devolver inventario"
-                                className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-rose-950/70 text-slate-300 hover:text-rose-300 border border-slate-700 hover:border-rose-700/60 text-xs font-bold transition-all cursor-pointer"
-                              >
-                                🗑️ Anular
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                        <p className={`whitespace-nowrap text-nombre font-extrabold ${esAnulada ? 'text-slate-700 line-through' : dinero}`}>
+                          {formatCOP(venta.total)}
+                        </p>
                       </div>
 
-                      {/* Selector inline para corregir método de pago sin anular */}
-                      {cambiandoEsteMetodo && !esAnulada && (
-                        <div className="p-2.5 rounded-xl bg-slate-900 border border-sky-500/40 flex items-center justify-between gap-2 flex-wrap animate-in fade-in">
-                          <span className="text-xs font-bold text-sky-200">
-                            Cambiar método de pago de la venta #{venta.id}:
-                          </span>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {(['efectivo', 'nequi', 'datafono'] as MetodoPagoRapido[]).map(
-                              (met) => (
-                                <button
-                                  key={met}
-                                  type="button"
-                                  disabled={procesandoCambioMetodo}
-                                  onClick={() =>
-                                    void handleCambiarMetodoPagoRapida(venta, met)
-                                  }
-                                  className={`px-3 py-1 rounded-lg text-xs font-extrabold border transition-all cursor-pointer ${
-                                    venta.metodo_pago === met
-                                      ? 'bg-sky-600 text-white border-sky-400'
-                                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
-                                  }`}
-                                >
-                                  {met === 'efectivo'
-                                    ? '💵 Efectivo'
-                                    : met === 'nequi'
-                                      ? '📱 Nequi'
-                                      : '💳 Datáfono'}
-                                </button>
-                              )
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setVentaCambiandoMetodoId(null)}
-                              className="px-2 py-1 text-xs text-slate-400 hover:text-white font-bold"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
+                      {puedeRegistrarVentaRapida && !esAnulada && (
+                        <div className="flex flex-wrap justify-between gap-4 sm:justify-end">
+                          <button
+                            type="button"
+                            aria-expanded={cambiandoEsteMetodo}
+                            onClick={() => setVentaCambiandoMetodoId(cambiandoEsteMetodo ? null : venta.id)}
+                            className={cambiandoEsteMetodo ? botonElegido : botonSecundario}
+                          >
+                            Cambiar pago
+                          </button>
+                          <button type="button" onClick={() => abrirModalAnularVentaRapida(venta)} className={botonPeligro}>
+                            ✕ Anular
+                          </button>
                         </div>
                       )}
-                    </div>
+
+                      {cambiandoEsteMetodo && !esAnulada && (
+                        <fieldset className="rounded-xl bg-slate-100 p-3">
+                          <legend className="sr-only">¿Cómo pagó?</legend>
+                          <p aria-hidden="true" className="mb-2 text-cuerpo font-bold">¿Cómo pagó?</p>
+                          <div className="grid grid-cols-3 gap-2">
+                            {METODOS_RAPIDOS.map((m) => (
+                              <button key={m.id} type="button" aria-pressed={venta.metodo_pago === m.id} disabled={procesandoCambioMetodo} onClick={() => void handleCambiarMetodoPagoRapida(venta, m.id)} className={`${botonMetodo(m.id, venta.metodo_pago === m.id)} !flex-col !gap-0 !px-1`}>
+                                <span aria-hidden="true">{venta.metodo_pago === m.id ? '✓' : iconoMetodo(m.id)}</span>
+                                {m.texto}
+                              </button>
+                            ))}
+                          </div>
+                        </fieldset>
+                      )}
+                    </li>
                   )
                 })}
-              </div>
+              </ul>
             )}
-          </div>
-        </div>
-      )}
-        </div>
-      )}
+          </section>
 
-      {/* ========================================================================= */}
-      {/* MODAL: CREAR / EDITAR MESA (SOLO ADMIN) */}
-      {/* ========================================================================= */}
-      {modalMesaOpen && isAdmin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
-        >
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl max-w-md w-full p-6 shadow-2xl text-slate-100 flex flex-col gap-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <span>🪑</span>
-                <span>{mesaEditando ? `Editar Mesa ${mesaEditando.numero}` : 'Nueva Mesa'}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalMesaOpen(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
-              >
-                ✕
+          {/* Celular: la venta queda como barra encima del menú de secciones */}
+          {puedeRegistrarVentaRapida && carritoRapido.length > 0 && (
+            <div className="fixed inset-x-0 bottom-[calc(66px+env(safe-area-inset-bottom))] z-30 border-t-2 border-slate-500 bg-white p-2 lg:hidden">
+              <button type="button" onClick={() => setVentaAbierta(true)} className={botonPrincipal}>
+                Cobrar {formatCOP(totalRapido)} · {unidadesRapidas} {unidadesRapidas === 1 ? 'producto' : 'productos'}
               </button>
             </div>
+          )}
 
-            <form onSubmit={handleGuardarMesaAdmin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Número o Nombre de Mesa *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formMesaNumero}
-                  onChange={(e) => setFormMesaNumero(e.target.value)}
-                  placeholder="Ej: 1, 2, Terraza 1, Barra A..."
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Zona / Ubicación *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formMesaZona}
-                  onChange={(e) => setFormMesaZona(e.target.value)}
-                  placeholder="Salón, Terraza, Barra..."
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <div className="flex items-center gap-1.5 flex-wrap mt-2">
-                  {ZONAS_SUGERIDAS.map((z) => (
-                    <button
-                      key={z}
-                      type="button"
-                      onClick={() => setFormMesaZona(z)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
-                        formMesaZona === z
-                          ? 'bg-indigo-600 text-white border-indigo-400'
-                          : 'bg-slate-800 text-slate-300 border-slate-700 hover:text-white'
-                      }`}
-                    >
-                      {z}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Capacidad (Personas) *
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  required
-                  value={formMesaCapacidad}
-                  onChange={(e) => setFormMesaCapacidad(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <div className="flex items-center gap-1.5 mt-2">
-                  {[2, 4, 6, 8, 10].map((cap) => (
-                    <button
-                      key={cap}
-                      type="button"
-                      onClick={() => setFormMesaCapacidad(String(cap))}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
-                        Number(formMesaCapacidad) === cap
-                          ? 'bg-indigo-600 text-white border-indigo-400'
-                          : 'bg-slate-800 text-slate-300 border-slate-700'
-                      }`}
-                    >
-                      {cap} pax
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {mesaEditando && (
-                <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-bold text-white block">Mesa activa en el mapa</span>
-                    <span className="text-[11px] text-slate-400">
-                      {mesaEditando.estado === 'ocupada'
-                        ? 'Ocupada actualmente (no se puede desactivar)'
-                        : 'Si se desactiva, no aparecerá para nuevos pedidos'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={mesaEditando.estado === 'ocupada'}
-                    onClick={() => setFormMesaActiva(!formMesaActiva)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all disabled:opacity-40 ${
-                      formMesaActiva ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-300'
-                    }`}
-                  >
-                    {formMesaActiva ? 'Activa' : 'Desactivada'}
+          {ventaAbierta && carritoRapido.length > 0 && (
+            <Dialogo
+              titulo="Venta rápida"
+              bloqueado={guardandoVentaRapida}
+              onCerrar={() => setVentaAbierta(false)}
+              pie={
+                <>
+                  {feedbackVentaRapida?.tipo === 'error' && <p role="alert" className={avisoError}>{feedbackVentaRapida.texto}</p>}
+                  {cajaAbierta === false && <p className={avisoAtencion}>⚠ La caja está cerrada.</p>}
+                  {totalVenta}
+                  <button type="submit" form="venta-rapida-celular" disabled={cobroDeshabilitado} className={botonPrincipal}>
+                    {textoCobrarRapido}
                   </button>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setModalMesaOpen(false)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoMesa}
-                  className="min-h-[44px] px-6 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-extrabold shadow-lg disabled:opacity-50"
-                >
-                  {guardandoMesa ? 'Guardando...' : mesaEditando ? 'Guardar Cambios' : 'Crear Mesa'}
-                </button>
-              </div>
-            </form>
-          </div>
+                </>
+              }
+            >
+              <form id="venta-rapida-celular" onSubmit={handleRegistrarVentaRapida} className="flex flex-col gap-4">
+                <ul className="divide-y divide-slate-300 border-b border-slate-300">{lineasVenta}</ul>
+                {medios}
+                {notaDeVenta}
+                <div className="flex justify-end">{botonVaciar}</div>
+              </form>
+            </Dialogo>
+          )}
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL: ANULAR VENTA RÁPIDA */}
-      {/* ========================================================================= */}
-      {modalAnularVentaOpen && ventaAAnular && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
-        >
-          <div className="bg-slate-900 border-2 border-rose-500/60 rounded-3xl max-w-md w-full p-6 shadow-2xl text-slate-100 flex flex-col gap-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-lg font-black text-rose-300 flex items-center gap-2">
-                <span>🗑️</span>
-                <span>Anular Venta Rápida #{ventaAAnular.id}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalAnularVentaOpen(false)}
-                disabled={anulandoVentaRapida}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
-              >
-                ✕
+      {modalMesaOpen && isAdmin && (
+        <Dialogo
+          titulo={mesaEditando ? `Editar mesa ${nombreMesa(mesaEditando.numero)}` : 'Nueva mesa'}
+          bloqueado={guardandoMesa}
+          onCerrar={() => setModalMesaOpen(false)}
+          pie={
+            <>
+              {feedbackMesaAdmin?.tipo === 'error' && <p role="alert" className={avisoError}>{feedbackMesaAdmin.texto}</p>}
+              <button type="submit" form="form-mesa" disabled={guardandoMesa} className={botonPrincipal}>
+                {guardandoMesa ? 'Guardando...' : mesaEditando ? 'Guardar mesa' : 'Crear mesa'}
               </button>
-            </div>
+            </>
+          }
+        >
+          <form id="form-mesa" onSubmit={handleGuardarMesaAdmin} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Número o nombre
+              <input type="text" required value={formMesaNumero} onChange={(e) => setFormMesaNumero(e.target.value)} className={campo} />
+            </label>
 
-            <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700 text-xs space-y-1">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Monto a revertir en caja:</span>
-                <strong className="text-rose-300 font-mono text-sm">
-                  {formatCOP(ventaAAnular.total)} ({ventaAAnular.metodo_pago.toUpperCase()})
-                </strong>
+            <div className="flex flex-col gap-2">
+              <label className="flex flex-col gap-1 text-cuerpo font-bold">
+                Zona
+                <input type="text" required value={formMesaZona} onChange={(e) => setFormMesaZona(e.target.value)} className={campo} />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {ZONAS_SUGERIDAS.map((z) => (
+                  <button key={z} type="button" aria-pressed={formMesaZona === z} onClick={() => setFormMesaZona(z)} className={botonOpcion(formMesaZona === z)}>
+                    {z}
+                  </button>
+                ))}
               </div>
-              <p className="text-slate-300">
-                {(ventaAAnular.items || [])
-                  .map((it) => `${it.cantidad}x ${it.nombre}`)
-                  .join(', ')}
-              </p>
             </div>
 
-            {errorAnularVenta && (
-              <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-500 text-rose-200 text-xs font-semibold">
-                ⚠️ {errorAnularVenta}
+            <div className="flex flex-col gap-2">
+              <label className="flex flex-col gap-1 text-cuerpo font-bold">
+                Puestos
+                <input type="number" inputMode="numeric" min="1" max="100" required value={formMesaCapacidad} onChange={(e) => setFormMesaCapacidad(e.target.value)} className={campo} />
+              </label>
+              <div className="grid grid-cols-5 gap-2">
+                {[2, 4, 6, 8, 10].map((cap) => (
+                  <button key={cap} type="button" aria-pressed={Number(formMesaCapacidad) === cap} onClick={() => setFormMesaCapacidad(String(cap))} className={`${botonOpcion(Number(formMesaCapacidad) === cap)} !px-1`}>
+                    {cap}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {mesaEditando && (
+              <div className="flex flex-col gap-2">
+                <button type="button" aria-pressed={formMesaActiva} disabled={mesaEditando.estado === 'ocupada'} onClick={() => setFormMesaActiva(!formMesaActiva)} className={botonOpcion(formMesaActiva)}>
+                  {formMesaActiva ? '✓ Se ve en las mesas' : 'Desactivada'}
+                </button>
+                {mesaEditando.estado === 'ocupada' && <p className={avisoAtencion}>Está ocupada: no se puede desactivar.</p>}
               </div>
             )}
+          </form>
+        </Dialogo>
+      )}
 
-            <form onSubmit={handleConfirmarAnularVentaRapida} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                  Motivo de anulación *
-                </label>
-                <select
-                  value={motivoAnularOpcion}
-                  onChange={(e) => setMotivoAnularOpcion(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                >
-                  {MOTIVOS_ANULACION_RAPIDA.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {motivoAnularOpcion === 'Otro' && (
-                <div>
-                  <input
-                    type="text"
-                    required
-                    value={motivoAnularLibre}
-                    onChange={(e) => setMotivoAnularLibre(e.target.value)}
-                    placeholder="Escribe el motivo detallado..."
-                    className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-              )}
-
-              <p className="text-[11px] text-slate-400">
-                Se devolverán automáticamente los insumos de receta al inventario y se descontará el ingreso del turno de caja actual.
-              </p>
-
-              <div className="flex justify-end gap-3 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setModalAnularVentaOpen(false)}
-                  disabled={anulandoVentaRapida}
-                  className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={anulandoVentaRapida}
-                  className="min-h-[44px] px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-extrabold shadow-lg disabled:opacity-50"
-                >
-                  {anulandoVentaRapida ? 'Anulando...' : 'Confirmar Anulación'}
-                </button>
-              </div>
-            </form>
+      {modalAnularVentaOpen && ventaAAnular && (
+        <Dialogo
+          peligro
+          titulo="¿Anular esta venta?"
+          bloqueado={anulandoVentaRapida}
+          onCerrar={() => setModalAnularVentaOpen(false)}
+          pie={
+            <>
+              {errorAnularVenta && <p role="alert" className={avisoError}>{errorAnularVenta}</p>}
+              <button type="button" onClick={() => setModalAnularVentaOpen(false)} disabled={anulandoVentaRapida} className={botonSecundario}>
+                No, volver
+              </button>
+              <button type="submit" form="form-anular-venta" disabled={anulandoVentaRapida} className={botonPeligroLleno}>
+                {anulandoVentaRapida ? 'Anulando...' : `Sí, anular ${formatCOP(ventaAAnular.total)}`}
+              </button>
+            </>
+          }
+        >
+          <div>
+            <p className="text-center text-total font-extrabold text-red-800">{formatCOP(ventaAAnular.total)}</p>
+            <p className="text-center text-cuerpo font-bold">{metodoRapido(ventaAAnular.metodo_pago).texto}</p>
+            <p className="text-cuerpo">{(ventaAAnular.items || []).map((it) => `${it.cantidad} × ${it.nombre}`).join(', ')}</p>
           </div>
-        </div>
+          <p className={avisoAtencion}>El dinero se descuenta de la caja y los insumos vuelven al inventario.</p>
+          <form id="form-anular-venta" onSubmit={handleConfirmarAnularVentaRapida}>
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-2 text-cuerpo font-bold">¿Por qué?</legend>
+              {MOTIVOS_ANULACION_RAPIDA.map((m) => (
+                <button key={m} type="button" aria-pressed={motivoAnularOpcion === m} onClick={() => setMotivoAnularOpcion(m)} className={botonOpcion(motivoAnularOpcion === m)}>
+                  {motivoAnularOpcion === m ? '✓ ' : ''}
+                  {m}
+                </button>
+              ))}
+              {motivoAnularOpcion === 'Otro' && (
+                <input type="text" required aria-label="Motivo" placeholder="Escribe el motivo" value={motivoAnularLibre} onChange={(e) => setMotivoAnularLibre(e.target.value)} className={campo} />
+              )}
+            </fieldset>
+          </form>
+        </Dialogo>
       )}
     </div>
   )

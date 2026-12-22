@@ -5,6 +5,11 @@ import { traerTodasLasFilas } from '../lib/paginacion'
 import { descargarReporteTurno } from '../lib/reporteTurno'
 import { mensajeDeError } from '../lib/errors'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
+import Dialogo from '../components/ui/Dialogo'
+import {
+  avisoAtencion, avisoError, avisoOk, botonMetodo, botonOpcion, botonPrincipal, botonSecundario,
+  campo, dinero, iconoMetodo, marcaNota, panel, type MetodoPagoUI,
+} from '../lib/estilos'
 
 // Cliente Supabase tipado flexible para acceder a tablas y RPCs de caja
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -149,6 +154,83 @@ const METODOS_PAGO = [
   { value: 'datafono', label: 'Datáfono' },
 ]
 
+const SIN_INTERNET = 'No hay internet. Revisa la conexión e inténtalo de nuevo.'
+
+// --- Solo presentación (los CSV siguen usando formatFecha) ---
+
+const fechaPantalla = (fechaStr?: string): string => {
+  if (!fechaStr) return '—'
+  const fecha = new Date(fechaStr)
+  return fecha.toLocaleString('es-CO', {
+    day: 'numeric',
+    month: 'short',
+    // El año solo hace falta cuando no es el actual
+    year: fecha.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  })
+}
+
+const nombreCategoria = (categoria: string): string => {
+  if (categoria === 'venta_mesa') return 'Venta de mesa'
+  if (categoria === 'propina') return 'Propina'
+  const conocida = [...CATEGORIAS_INGRESO, ...CATEGORIAS_EGRESO].find((c) => c.value === categoria)
+  return conocida?.label ?? categoria.replace('_', ' ')
+}
+
+const COLOR_METODO: Record<MetodoPagoUI, string> = {
+  efectivo: 'bg-emerald-50 border-emerald-800 text-emerald-900',
+  nequi: 'bg-purple-50 border-purple-900 text-purple-900',
+  datafono: 'bg-sky-50 border-sky-900 text-sky-900',
+  mixto: 'bg-orange-50 border-orange-900 text-orange-900',
+}
+
+const MarcaMetodo: React.FC<{ metodo: string }> = ({ metodo }) => {
+  const conocido = metodo in COLOR_METODO ? (metodo as MetodoPagoUI) : null
+  const texto = METODOS_PAGO.find((m) => m.value === metodo)?.label ?? metodo
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-lg border-2 px-2 text-min font-bold ${
+        conocido ? COLOR_METODO[conocido] : 'bg-white border-slate-500 text-slate-900'
+      }`}
+    >
+      {conocido && <span aria-hidden="true">{iconoMetodo(conocido)}</span>}
+      {texto}
+    </span>
+  )
+}
+
+/** Un dato del resumen: el nombre a la izquierda y el valor a la derecha */
+const Dato: React.FC<{ nombre: string; nota?: string; valor: React.ReactNode; color?: string }> = ({
+  nombre,
+  nota,
+  valor,
+  color = 'bg-white border-slate-300 text-slate-900',
+}) => (
+  <div className={`flex min-h-[72px] flex-wrap items-center justify-between gap-x-3 rounded-xl border-2 p-3 ${color}`}>
+    <div>
+      <p className="text-cuerpo font-bold">{nombre}</p>
+      {nota && <p className="text-min">{nota}</p>}
+    </div>
+    <p className="ml-auto text-titulo font-extrabold whitespace-nowrap">{valor}</p>
+  </div>
+)
+
+/** Renglón compacto: etiqueta y valor */
+const Renglon: React.FC<{ nombre: string; valor: React.ReactNode; color?: string }> = ({
+  nombre,
+  valor,
+  color = 'text-slate-900',
+}) => (
+  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+    <span className="text-cuerpo">{nombre}</span>
+    <span className={`ml-auto text-nombre font-extrabold ${color}`}>{valor}</span>
+  </div>
+)
+
+const campoDinero = `${campo} !min-h-[64px] !pl-10 !text-titulo font-extrabold`
+
 const ControlCaja: React.FC = () => {
   const { role } = useAuth()
 
@@ -217,7 +299,7 @@ const ControlCaja: React.FC = () => {
   // Traductor y manejador de errores centralizado
   const procesarError = useCallback((err: unknown): string => {
     if (!navigator.onLine) {
-      return 'Esta pantalla necesita internet para operar. Por favor verifica tu conexión a la red.'
+      return SIN_INTERNET
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -229,13 +311,13 @@ const ControlCaja: React.FC = () => {
       return 'Ya hay un turno abierto'
     }
 
-    const mensaje = pgError?.message || (typeof err === 'string' ? err : 'Error desconocido al procesar la solicitud')
+    const mensaje = pgError?.message || (typeof err === 'string' ? err : 'Algo falló. Inténtalo de nuevo.')
     if (
       mensaje.includes('Failed to fetch') ||
       mensaje.includes('NetworkError') ||
       mensaje.includes('Failed to send a request')
     ) {
-      return 'Esta pantalla necesita internet para operar. Por favor verifica tu conexión a la red.'
+      return SIN_INTERNET
     }
 
     return mensaje
@@ -304,7 +386,7 @@ const ControlCaja: React.FC = () => {
     setErrorMsg(null)
 
     if (!navigator.onLine) {
-      setErrorMsg('Esta pantalla necesita internet para operar. Conéctate a internet para continuar.')
+      setErrorMsg(SIN_INTERNET)
       setLoading(false)
       return
     }
@@ -399,7 +481,7 @@ const ControlCaja: React.FC = () => {
       }
     } catch (err: unknown) {
       console.error('Error al cargar histórico de cajas:', err)
-      setErrorHistorico('No se pudo cargar el histórico de turnos cerrados.')
+      setErrorHistorico('No se pudieron cargar las cajas anteriores.')
     } finally {
       setLoadingHistorico(false)
     }
@@ -467,13 +549,13 @@ const ControlCaja: React.FC = () => {
     setSuccessMsg(null)
 
     if (!navigator.onLine) {
-      setErrorMsg('Esta pantalla necesita internet para operar.')
+      setErrorMsg(SIN_INTERNET)
       return
     }
 
     const baseNum = Number(baseInicialInput)
     if (isNaN(baseNum) || baseNum < 0) {
-      setErrorMsg('Por favor ingresa una base inicial válida (número mayor o igual a 0).')
+      setErrorMsg('Escribe con cuánto empieza la caja. Puede ser 0.')
       return
     }
 
@@ -492,7 +574,7 @@ const ControlCaja: React.FC = () => {
         return
       }
 
-      setSuccessMsg('Turno de caja abierto correctamente.')
+      setSuccessMsg('Turno abierto.')
       setBaseInicialInput('')
       await consultarTurnoActivo()
     } catch (err: unknown) {
@@ -520,13 +602,13 @@ const ControlCaja: React.FC = () => {
     setErrorMsg(null)
 
     if (!movConcepto.trim()) {
-      setErrorMsg('El concepto es obligatorio.')
+      setErrorMsg('Escribe para qué fue la plata.')
       return
     }
 
     const montoNum = Number(movMonto)
     if (!montoNum || isNaN(montoNum) || montoNum <= 0 || !Number.isInteger(montoNum)) {
-      setErrorMsg('El monto debe ser un número entero mayor a 0 en pesos colombianos.')
+      setErrorMsg('Escribe el valor en pesos, sin decimales y mayor que 0.')
       return
     }
 
@@ -540,7 +622,7 @@ const ControlCaja: React.FC = () => {
     setSuccessMsg(null)
 
     if (!navigator.onLine) {
-      setErrorMsg('Esta pantalla necesita internet para operar.')
+      setErrorMsg(SIN_INTERNET)
       return
     }
 
@@ -560,7 +642,7 @@ const ControlCaja: React.FC = () => {
       }
 
       const tipoEtiqueta = movTipo === 'ingreso' ? 'Ingreso' : 'Egreso'
-      setSuccessMsg(`✅ ${tipoEtiqueta} de ${formatCOP(movMonto)} registrado con éxito.`)
+      setSuccessMsg(`${tipoEtiqueta} de ${formatCOP(movMonto)} guardado.`)
       setModalMovimientoOpen(false)
       setConfirmandoMovimiento(false)
 
@@ -596,7 +678,7 @@ const ControlCaja: React.FC = () => {
     setSuccessMsg(null)
 
     if (!navigator.onLine) {
-      setErrorMsg('Esta pantalla necesita internet para operar.')
+      setErrorMsg(SIN_INTERNET)
       return
     }
 
@@ -605,7 +687,7 @@ const ControlCaja: React.FC = () => {
 
     const contadoNum = Number(efectivoContadoInput)
     if (isNaN(contadoNum) || contadoNum < 0) {
-      setErrorMsg('Ingresa un valor válido para el efectivo contado (número mayor o igual a 0).')
+      setErrorMsg('Escribe cuánto efectivo contaste. Puede ser 0.')
       return
     }
 
@@ -856,279 +938,152 @@ const ControlCaja: React.FC = () => {
   // Control de acceso: solo visible para cajero y admin (Tarea 4)
   if (role && role !== 'cajero' && role !== 'admin') {
     return (
-      <div className="w-full max-w-xl mx-auto px-4 py-16 text-center">
-        <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 sm:p-8 shadow-xl">
-          <span className="text-4xl block mb-3">🚫</span>
-          <h2 className="text-xl font-black text-white">Acceso Restringido</h2>
-          <p className="text-sm text-slate-400 mt-2">
-            El módulo de Control de Caja solo está disponible para usuarios con rol de cajero o administrador.
-          </p>
+      <div className="w-full max-w-xl mx-auto px-4 py-16 text-center text-slate-900">
+        <div className={`${panel} p-6`}>
+          <p className="text-nombre font-extrabold">🚫 Tu usuario no puede ver la caja.</p>
         </div>
       </div>
     )
   }
 
+  const actualizando = activeTab === 'activo' ? loading : loadingHistorico
+  const categoriasMovimiento = movTipo === 'ingreso' ? CATEGORIAS_INGRESO : CATEGORIAS_EGRESO
+  const nombreTipo = movTipo === 'ingreso' ? 'ingreso' : 'egreso'
+  const hayDialogo = modalMovimientoOpen || modalCerrarOpen
+  const baseEscrita = baseInicialInput !== '' && Number(baseInicialInput) >= 0
+  const contadoEscrito = efectivoContadoInput !== '' && Number(efectivoContadoInput) >= 0
+
   return (
-    <div className="w-full max-w-5xl mx-auto px-4 py-6 text-left">
-      {/* Alerta de conexión a internet obligatoria */}
-      {!isOnline && (
-        <div
-          role="alert"
-          className="mb-6 p-4 rounded-xl bg-amber-950/80 border border-amber-600/50 text-amber-200 text-sm font-semibold flex items-center justify-between shadow-lg"
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 py-4 text-left flex flex-col gap-4 text-slate-900">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h1 className="text-titulo font-extrabold">Caja</h1>
+        <button
+          type="button"
+          onClick={() => {
+            if (activeTab === 'activo') {
+              void consultarTurnoActivo()
+            } else {
+              void cargarHistorico()
+            }
+          }}
+          disabled={actualizando}
+          className={botonSecundario}
         >
-          <div className="flex items-center gap-3">
-            <span className="text-xl">⚠️</span>
-            <span>
-              <strong>Sin conexión a internet:</strong> Esta pantalla necesita internet para operar.
-              Las operaciones de caja no se encolan offline.
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Alerta de error general */}
-      {errorMsg && (
-        <div
-          role="alert"
-          className="mb-6 p-4 rounded-xl bg-red-950/90 border border-red-600/60 text-red-100 text-sm font-semibold flex items-start justify-between shadow-lg animate-in fade-in"
-        >
-          <div className="flex items-start gap-3">
-            <span className="text-xl">🚨</span>
-            <div>
-              <p className="font-bold text-red-200">Error en Control de Caja</p>
-              <p className="mt-0.5 text-red-300 font-normal">{errorMsg}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setErrorMsg(null)}
-            className="text-red-300 hover:text-white text-lg font-bold ml-4 leading-none"
-            aria-label="Cerrar error"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* Alerta de éxito */}
-      {successMsg && (
-        <div
-          role="status"
-          className="mb-6 p-4 rounded-xl bg-emerald-950/90 border border-emerald-600/60 text-emerald-100 text-sm font-semibold flex items-center justify-between shadow-lg animate-in fade-in"
-        >
-          <div className="flex items-center gap-3">
-            <span className="text-xl">✅</span>
-            <p>{successMsg}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessMsg(null)}
-            className="text-emerald-300 hover:text-white text-lg font-bold ml-4 leading-none"
-            aria-label="Cerrar mensaje"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* Encabezado Principal */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-800">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center gap-2">
-            <span>💰</span> Control de Caja
-          </h1>
-          <p className="text-slate-400 text-sm mt-1">
-            Apertura y cierre de turno, contadores en tiempo real y registro rápido
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTab === 'activo') {
-                void consultarTurnoActivo()
-              } else {
-                void cargarHistorico()
-              }
-            }}
-            disabled={activeTab === 'activo' ? loading : loadingHistorico}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 text-xs font-bold border border-slate-700 transition-all flex items-center gap-2 disabled:opacity-50"
-          >
-            <span className={activeTab === 'activo' ? (loading ? 'animate-spin' : '') : (loadingHistorico ? 'animate-spin' : '')}>
-              🔄
-            </span>
-            <span>Actualizar</span>
-          </button>
-        </div>
+          <span aria-hidden="true">🔄</span> {actualizando ? 'Actualizando...' : 'Actualizar'}
+        </button>
       </div>
 
-      {/* Selector de pestañas: Turno Activo vs Histórico de Cajas (solo admin) */}
-      {puedeVerHistorico && (
-        <div className="flex items-center gap-2 mt-6 mb-6 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-700/80 w-full sm:w-fit shadow-md">
-          <button
-            type="button"
-            onClick={() => setActiveTab('activo')}
-            className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeTab === 'activo'
-                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <span>▶</span>
-            <span>Turno Activo</span>
-          </button>
+      {!isOnline && (
+        <p role="alert" className={avisoAtencion}>
+          ⚠ No hay internet. La caja necesita internet para guardar.
+        </p>
+      )}
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('historico')}
-            className={`flex-1 sm:flex-initial px-5 py-2.5 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
-              activeTab === 'historico'
-                ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
-            }`}
-          >
-            <span>📅</span>
-            <span>Histórico de Cajas</span>
+      {errorMsg && !hayDialogo && (
+        <div role="alert" className={`${avisoError} flex items-center justify-between gap-3`}>
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg(null)} className={`${botonSecundario} shrink-0`} aria-label="Cerrar error">
+            ✕ Cerrar
+          </button>
+        </div>
+      )}
+
+      {successMsg && (
+        <div role="status" className={`${avisoOk} flex items-center justify-between gap-3`}>
+          <span>✓ {successMsg}</span>
+          <button type="button" onClick={() => setSuccessMsg(null)} className={`${botonSecundario} shrink-0`} aria-label="Cerrar mensaje">
+            ✕ Cerrar
+          </button>
+        </div>
+      )}
+
+      {/* Las cajas anteriores (con faltantes y sobrantes) son solo del administrador */}
+      {puedeVerHistorico && (
+        <div className="grid grid-cols-2 gap-2 sm:flex">
+          <button type="button" aria-pressed={activeTab === 'activo'} onClick={() => setActiveTab('activo')} className={botonOpcion(activeTab === 'activo')}>
+            Turno actual
+          </button>
+          <button type="button" aria-pressed={activeTab === 'historico'} onClick={() => setActiveTab('historico')} className={botonOpcion(activeTab === 'historico')}>
+            Cajas anteriores
           </button>
         </div>
       )}
 
       {activeTab === 'activo' ? (
-        <>
-          {/* Indicador de carga inicial */}
-          {loading ? (
-            <div className="py-20 text-center">
-          <div className="w-10 h-10 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-slate-400 text-sm">Consultando estado del turno de caja...</p>
-        </div>
-      ) : !turnoActivo ? (
-        /* VISTA SIN TURNO ABIERTO */
-        <div className="mt-8 max-w-xl mx-auto">
-          <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 sm:p-8 shadow-xl">
-            <div className="w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center text-3xl mx-auto mb-4">
-              🔓
+        loading ? (
+          <p className="py-24 text-center text-nombre font-bold">Cargando la caja...</p>
+        ) : !turnoActivo ? (
+          /* SIN TURNO ABIERTO */
+          <form onSubmit={handleAbrirTurno} className={`${panel} mx-auto flex w-full max-w-xl flex-col gap-4 p-4 sm:p-6`}>
+            <h2 className="text-titulo font-extrabold">La caja está cerrada</h2>
+
+            <div className="flex flex-col gap-2">
+              <label htmlFor="base-inicial-input" className="text-cuerpo font-bold">
+                ¿Con cuánto efectivo empieza? (base)
+              </label>
+              <div className="relative">
+                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-titulo font-extrabold">$</span>
+                <input
+                  id="base-inicial-input"
+                  type="number"
+                  inputMode="numeric"
+                  step="1"
+                  min="0"
+                  value={baseInicialInput}
+                  onChange={(e) => setBaseInicialInput(e.target.value)}
+                  required
+                  className={campoDinero}
+                />
+              </div>
             </div>
-            <h2 className="text-xl font-black text-white text-center">
-              No hay turno abierto
-            </h2>
-            <p className="text-slate-400 text-sm text-center mt-1">
-              Para iniciar las operaciones del día o jornada, define la base inicial de efectivo en caja.
-            </p>
 
-            <form onSubmit={handleAbrirTurno} className="mt-6 space-y-5">
-              <div>
-                <label
-                  htmlFor="base-inicial-input"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-2"
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {[50000, 100000, 150000, 200000, 300000].map((val) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={baseInicialInput === String(val)}
+                  onClick={() => setBaseInicialInput(String(val))}
+                  className={botonOpcion(baseInicialInput === String(val))}
                 >
-                  Base inicial (efectivo)
-                </label>
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-lg">
-                    $
-                  </span>
-                  <input
-                    id="base-inicial-input"
-                    type="number"
-                    step="1"
-                    min="0"
-                    placeholder="Ej. 100000"
-                    value={baseInicialInput}
-                    onChange={(e) => setBaseInicialInput(e.target.value)}
-                    required
-                    className="w-full pl-9 pr-4 py-3.5 bg-slate-900 border border-slate-700 rounded-xl text-white placeholder-slate-500 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-                  />
-                </div>
-                {baseInicialInput && !isNaN(Number(baseInicialInput)) && (
-                  <p className="text-xs text-sky-400 font-bold mt-2">
-                    Valor formateado: {formatCOP(baseInicialInput)}
-                  </p>
-                )}
-              </div>
+                  {formatCOP(val)}
+                </button>
+              ))}
+            </div>
 
-              {/* Botones de sugerencias rápidas */}
-              <div className="flex flex-wrap gap-2">
-                {[50000, 100000, 150000, 200000, 300000].map((val) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setBaseInicialInput(String(val))}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 hover:border-slate-500 text-xs font-semibold text-slate-300 hover:text-white transition-all"
-                  >
-                    {formatCOP(val)}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="submit"
-                disabled={abriendoTurno || !isOnline}
-                className="w-full min-h-[50px] py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-bold text-base shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {abriendoTurno ? (
-                  <>
-                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>Abriendo turno...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>🚀</span>
-                    <span>Abrir turno</span>
-                  </>
-                )}
-              </button>
-            </form>
-          </div>
-        </div>
-      ) : (
-        /* VISTA CON TURNO ABIERTO */
-        <div className="mt-6 space-y-6">
-          {/* Tarjeta Informativa del Turno Activo */}
-          <div className="bg-slate-800/90 border border-slate-700 rounded-2xl p-5 sm:p-6 shadow-xl">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="px-3 py-1 rounded-lg bg-emerald-950 border border-emerald-600/50 text-emerald-400 text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                    Turno Abierto
-                  </span>
-                  <span className="text-lg font-black text-white">
-                    Turno #{turnoActivo.id}
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-400">
-                  <span className="font-semibold text-slate-300">Apertura: </span>
-                  {formatFecha(turnoActivo.fecha_apertura || turnoActivo.created_at || turnoActivo.fecha)}
+            <button type="submit" disabled={abriendoTurno || !isOnline} className={botonPrincipal}>
+              {abriendoTurno
+                ? 'Abriendo turno...'
+                : baseEscrita
+                  ? `Abrir turno con ${formatCOP(baseInicialInput)}`
+                  : 'Abrir turno'}
+            </button>
+          </form>
+        ) : (
+          /* CON TURNO ABIERTO */
+          <>
+            <section className={`${panel} flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between`}>
+              <div>
+                <p className="inline-block rounded-lg bg-emerald-200 px-2 py-0.5 text-nombre font-extrabold text-emerald-950">
+                  ✓ Turno abierto
+                </p>
+                <p className="mt-1 text-cuerpo">
+                  Desde {fechaPantalla(turnoActivo.fecha_apertura || turnoActivo.created_at || turnoActivo.fecha)}
                 </p>
                 {turnoActivo.base_inicial !== undefined && (
-                  <p className="text-xs text-slate-400">
-                    <span className="font-semibold text-slate-300">Base inicial: </span>
-                    {formatCOP(turnoActivo.base_inicial || turnoActivo.base)}
+                  <p className="text-cuerpo">
+                    Base: <strong>{formatCOP(turnoActivo.base_inicial || turnoActivo.base)}</strong>
                   </p>
                 )}
               </div>
 
-              {/* Botones de Acción Rápida */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleOpenModalMovimiento('ingreso')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-sm shadow-lg shadow-emerald-600/20 transition-all flex items-center gap-2"
-                >
-                  <span>➕</span>
-                  <span>Ingreso rápido</span>
+              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                <button type="button" onClick={() => handleOpenModalMovimiento('ingreso')} className={`${botonSecundario} !min-h-[64px]`}>
+                  <span aria-hidden="true">➕</span> Ingreso
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenModalMovimiento('egreso')}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 text-white font-bold text-sm shadow-lg shadow-rose-600/20 transition-all flex items-center gap-2"
-                >
-                  <span>➖</span>
-                  <span>Egreso rápido</span>
+                <button type="button" onClick={() => handleOpenModalMovimiento('egreso')} className={`${botonSecundario} !min-h-[64px]`}>
+                  <span aria-hidden="true">➖</span> Egreso
                 </button>
-
                 <button
                   type="button"
                   onClick={() => {
@@ -1136,535 +1091,203 @@ const ControlCaja: React.FC = () => {
                     setEfectivoContadoInput('')
                     setModalCerrarOpen(true)
                   }}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-700 hover:bg-amber-600 active:scale-95 text-white font-bold text-sm border border-slate-600 hover:border-amber-500 transition-all flex items-center gap-2"
+                  className={`${botonSecundario} col-span-2 !min-h-[64px] sm:ml-4`}
                 >
-                  <span>🔒</span>
-                  <span>Cerrar turno</span>
+                  <span aria-hidden="true">🔒</span> Cerrar turno
                 </button>
               </div>
-            </div>
-          </div>
+            </section>
 
-          {/* PANEL DE CONTADORES EN TARJETAS (supabase.rpc('resumen_turno')) */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                Flujo y Métricas del Turno
-              </h2>
-              <span className="text-[11px] text-slate-500 font-mono">
-                Actualizado en tiempo real (15s)
-              </span>
-            </div>
+            <section className="flex flex-col gap-2" aria-labelledby="titulo-resumen">
+              <h2 id="titulo-resumen" className="text-nombre font-extrabold">Resumen del turno</h2>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-              {/* Total vendido (ingresos_total - total_propinas) */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md">
-                <span className="text-xs font-bold text-slate-400 block">Total Vendido</span>
-                <span className="text-lg sm:text-xl font-black text-emerald-400 font-mono mt-1 block">
-                  {formatCOP(totalVendido)}
-                </span>
-                <span className="text-[10px] text-slate-500">No incluye propinas</span>
-              </div>
-
-              {/* Propinas del personal */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-amber-600/40 shadow-md">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-amber-300">Propinas</span>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    Personal
-                  </span>
-                </div>
-                <span className="text-lg sm:text-xl font-black text-amber-400 font-mono mt-1 block">
-                  {formatCOP(totalPropinas)}
-                </span>
-                <span className="text-[10px] text-amber-200/80 block mt-0.5">
-                  Del personal (no es venta)
-                </span>
-              </div>
-
-              {/* Efectivo */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md">
-                <span className="text-xs font-bold text-slate-400 block">Efectivo</span>
-                <span className="text-lg sm:text-xl font-black text-white font-mono mt-1 block">
-                  {formatCOP(resumenTurno?.ingresos_efectivo)}
-                </span>
-                <span className="text-[10px] text-slate-500">Cobrado en caja</span>
-              </div>
-
-              {/* Nequi */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md">
-                <span className="text-xs font-bold text-slate-400 block">Nequi</span>
-                <span className="text-lg sm:text-xl font-black text-purple-400 font-mono mt-1 block">
-                  {formatCOP(resumenTurno?.ingresos_nequi)}
-                </span>
-                <span className="text-[10px] text-slate-500">Transferencias</span>
-              </div>
-
-              {/* Datáfono */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md">
-                <span className="text-xs font-bold text-slate-400 block">Datáfono</span>
-                <span className="text-lg sm:text-xl font-black text-blue-400 font-mono mt-1 block">
-                  {formatCOP(resumenTurno?.ingresos_datafono)}
-                </span>
-                <span className="text-[10px] text-slate-500">Tarjetas</span>
-              </div>
-
-              {/* Cuentas Mixtas */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md col-span-2 sm:col-span-1 lg:col-span-2">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-bold text-slate-400">Cuentas Mixtas</span>
-                  <span className="text-xs font-bold text-amber-400 font-mono">
-                    {resumenTurno?.cuentas_mixtas ?? 0} cuenta{(resumenTurno?.cuentas_mixtas ?? 0) !== 1 ? 's' : ''}
-                  </span>
-                </div>
-                <span className="text-lg sm:text-xl font-black text-white font-mono mt-1 block">
-                  {formatCOP(resumenTurno?.monto_mixtas)}
-                </span>
-                <span className="text-[10px] text-amber-300/80 italic block mt-0.5">
-                  * Ya incluidas en los métodos de arriba, no se suman
-                </span>
-              </div>
-
-              {/* Mesas Cobradas */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md">
-                <span className="text-xs font-bold text-slate-400 block">Mesas Cobradas</span>
-                <span className="text-lg sm:text-xl font-black text-sky-400 font-mono mt-1 block">
-                  {resumenTurno?.mesas_cobradas ?? 0}
-                </span>
-                <span className="text-[10px] text-slate-500">Cierres de mesa</span>
-              </div>
-
-              {/* Egresos */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-md">
-                <span className="text-xs font-bold text-slate-400 block">Egresos</span>
-                <span className="text-lg sm:text-xl font-black text-rose-400 font-mono mt-1 block">
-                  {formatCOP(resumenTurno?.egresos_total)}
-                </span>
-                <span className="text-[10px] text-slate-500">Gastos / Compras</span>
-              </div>
-
-              {/* Tarjeta resumen Liberadas sin cobro (Tarea 4) */}
-              <div className="p-4 rounded-2xl bg-slate-800/90 border border-rose-600/40 shadow-md">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-rose-300">Liberadas sin cobro</span>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                    {totalMesasLiberadas} mesa{totalMesasLiberadas !== 1 ? 's' : ''}
-                  </span>
-                </div>
-                <span className="text-lg sm:text-xl font-black text-rose-400 font-mono mt-1 block">
-                  {formatCOP(totalMontoNoCobrado)}
-                </span>
-                <span className="text-[10px] text-rose-200/80 block mt-0.5">
-                  Liberadas sin cobro: {totalMesasLiberadas} por {formatCOP(totalMontoNoCobrado)}
-                </span>
-              </div>
-
-              {/* Efectivo Esperado en Caja (SOLO ADMIN) */}
+              {/* Lo que debe haber en la caja: solo administrador */}
               {role === 'admin' && (
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-950/80 to-slate-900 border-2 border-indigo-500/50 shadow-lg col-span-2 sm:col-span-3 lg:col-span-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-extrabold uppercase tracking-wider text-indigo-300">
-                          Efectivo Esperado en Caja
-                        </span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                          Solo Admin
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-400 mt-0.5">
-                        Base inicial ({formatCOP(baseInicial)}) + Ventas en efectivo ({formatCOP(ingresosEfectivo)}) - Egresos en efectivo ({formatCOP(egresosEfectivo)})
-                      </p>
-                    </div>
-                    <span className="text-2xl sm:text-3xl font-black text-emerald-400 font-mono drop-shadow-md">
-                      {formatCOP(efectivoEsperadoEnCaja)}
-                    </span>
+                <div className={`${panel} !border-2 !border-emerald-800 p-4`}>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3">
+                    <p className="text-nombre font-extrabold">Debe haber en efectivo</p>
+                    <p className={`ml-auto text-total font-extrabold ${dinero}`}>{formatCOP(efectivoEsperadoEnCaja)}</p>
                   </div>
+                  <p className="text-cuerpo">
+                    Base {formatCOP(baseInicial)} + ventas en efectivo {formatCOP(ingresosEfectivo)} − egresos en efectivo {formatCOP(egresosEfectivo)}
+                  </p>
                 </div>
               )}
-            </div>
-          </div>
 
-          {/* Tabla de Movimientos de Solo Lectura (incluye venta_mesa) */}
-          <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl overflow-hidden shadow-xl">
-            <div className="p-4 sm:p-5 border-b border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <h3 className="text-lg font-black text-white">
-                  Movimientos del turno
-                </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-slate-700 text-slate-300 text-xs font-bold">
-                  {movimientos.length}
-                </span>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                <Dato nombre="Vendido" nota="Sin propinas" valor={<span className={dinero}>{formatCOP(totalVendido)}</span>} />
+                <Dato nombre="💵 Efectivo" color={COLOR_METODO.efectivo} valor={formatCOP(resumenTurno?.ingresos_efectivo)} />
+                <Dato nombre="📱 Nequi" color={COLOR_METODO.nequi} valor={formatCOP(resumenTurno?.ingresos_nequi)} />
+                <Dato nombre="💳 Datáfono" color={COLOR_METODO.datafono} valor={formatCOP(resumenTurno?.ingresos_datafono)} />
+                <Dato
+                  nombre={`🔀 Mixtas: ${resumenTurno?.cuentas_mixtas ?? 0}`}
+                  nota="Ya incluidas"
+                  color={COLOR_METODO.mixto}
+                  valor={formatCOP(resumenTurno?.monto_mixtas)}
+                />
+                <Dato nombre="Propinas" nota="Son del personal" valor={<span className={dinero}>{formatCOP(totalPropinas)}</span>} />
+                <Dato nombre="Egresos" valor={formatCOP(resumenTurno?.egresos_total)} />
+                <Dato nombre="Mesas cobradas" valor={resumenTurno?.mesas_cobradas ?? 0} />
+                <Dato
+                  nombre="Sin cobrar"
+                  nota={`${totalMesasLiberadas} mesa${totalMesasLiberadas !== 1 ? 's' : ''} liberada${totalMesasLiberadas !== 1 ? 's' : ''}`}
+                  color={totalMesasLiberadas > 0 ? 'bg-red-50 border-red-800 text-red-900' : undefined}
+                  valor={formatCOP(totalMontoNoCobrado)}
+                />
               </div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <p className="text-xs text-slate-400 italic">
-                  * Conteo a ciegas: el total físico se valida al cerrar el turno
-                </p>
+            </section>
+
+            {/* Movimientos (incluye venta_mesa) */}
+            <section className={`${panel} overflow-hidden`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 p-3">
+                <h2 className="text-nombre font-extrabold">Movimientos ({movimientos.length})</h2>
                 {movimientos.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => exportarMovimientosTurnoCsv(turnoActivo.id, movimientos, 'activo')}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>📥</span>
-                    <span>Exportar CSV / Excel</span>
+                  <button type="button" onClick={() => exportarMovimientosTurnoCsv(turnoActivo.id, movimientos, 'activo')} className={botonSecundario}>
+                    <span aria-hidden="true">📥</span> Descargar CSV
                   </button>
                 )}
               </div>
-            </div>
 
-            {movimientos.length === 0 ? (
-              <div className="py-16 text-center text-slate-400">
-                <span className="text-4xl block mb-2">📋</span>
-                <p className="font-semibold text-slate-300">No hay movimientos registrados</p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Los cobros de mesas y movimientos rápidos aparecerán aquí automáticamente.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-slate-200">
-                  <thead className="bg-slate-900/60 text-xs uppercase tracking-wider text-slate-400 font-bold border-b border-slate-700">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Fecha / Hora</th>
-                      <th scope="col" className="px-4 py-3">Tipo</th>
-                      <th scope="col" className="px-4 py-3">Categoría</th>
-                      <th scope="col" className="px-4 py-3">Concepto</th>
-                      <th scope="col" className="px-4 py-3">Método</th>
-                      <th scope="col" className="px-4 py-3 text-right">Monto</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-700/50">
-                    {movimientos.map((m) => {
-                      const esIngreso = m.tipo === 'ingreso'
-                      return (
-                        <tr key={m.id} className="hover:bg-slate-700/30 transition-colors">
-                          <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-                            {formatFecha(m.created_at || m.fecha)}
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold ${
-                                esIngreso
-                                  ? 'bg-emerald-950 text-emerald-400 border border-emerald-700/40'
-                                  : 'bg-rose-950 text-rose-400 border border-rose-700/40'
-                              }`}
-                            >
-                              {esIngreso ? '+ Ingreso' : '- Egreso'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 text-xs text-slate-300 font-medium whitespace-nowrap capitalize">
-                            {m.categoria === 'venta_mesa'
-                              ? 'Venta mesa'
-                              : m.categoria === 'pago_propinas'
-                              ? 'Pago propinas'
-                              : m.categoria === 'propina'
-                              ? 'Propina'
-                              : m.categoria.replace('_', ' ')}
-                          </td>
-                          <td className="px-4 py-3 font-semibold text-slate-100 max-w-xs break-words">
-                            {m.concepto}
-                          </td>
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <span className="text-xs px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700 capitalize font-medium">
-                              {m.metodo_pago}
-                            </span>
-                          </td>
-                          <td
-                            className={`px-4 py-3 text-right font-black whitespace-nowrap ${
-                              esIngreso ? 'text-emerald-400' : 'text-rose-400'
-                            }`}
-                          >
-                            {esIngreso ? '+' : '-'} {formatCOP(m.monto)}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+              {movimientos.length === 0 ? (
+                <p className="p-6 text-center text-cuerpo">Todavía no hay movimientos.</p>
+              ) : (
+                <ul className="divide-y divide-slate-300">
+                  {movimientos.map((m) => {
+                    const esIngreso = m.tipo === 'ingreso'
+                    return (
+                      <li key={m.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 p-3">
+                        <div className="min-w-0 flex-1 basis-56">
+                          <p className="break-words text-cuerpo font-bold">{m.concepto}</p>
+                          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-min">
+                            <span>{fechaPantalla(m.created_at || m.fecha)}</span>
+                            <span>· {nombreCategoria(m.categoria)}</span>
+                            <MarcaMetodo metodo={m.metodo_pago} />
+                          </p>
+                        </div>
+                        <div className="ml-auto flex items-center gap-2">
+                          <span className={`rounded-lg px-2 py-0.5 text-min font-bold ${esIngreso ? 'bg-emerald-200 text-emerald-950' : 'bg-slate-800 text-white'}`}>
+                            {esIngreso ? 'Ingreso' : 'Egreso'}
+                          </span>
+                          <span className={`text-nombre font-extrabold whitespace-nowrap ${esIngreso ? dinero : 'text-slate-900'}`}>
+                            {esIngreso ? '+' : '−'} {formatCOP(m.monto)}
+                          </span>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
 
-          {/* SECCIÓN: PROPINAS POR MESERO (TAREAS 3, 4, 5) */}
-          {(role === 'cajero' || role === 'admin' || !role) && (
-            <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl overflow-hidden shadow-xl">
-              <div className="p-4 sm:p-5 border-b border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <h3 className="text-lg font-black text-white flex items-center gap-2">
-                    <span>💵</span>
-                    <span>Propinas por mesero</span>
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-950 border border-amber-700/50 text-amber-300 text-xs font-bold">
-                    {propinasPorMesero.length}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <p className="text-xs text-slate-400 italic">
-                    * Discriminación de propinas en efectivo y digitales
-                  </p>
+            {/* Propinas por mesero */}
+            {(role === 'cajero' || role === 'admin' || !role) && (
+              <section className={`${panel} overflow-hidden`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 p-3">
+                  <h2 className="text-nombre font-extrabold">Propinas por mesero</h2>
                   {propinasPorMesero.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={exportarPropinasTurnoCsv}
-                      className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-amber-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <span>📥</span>
-                      <span>Exportar Propinas CSV</span>
+                    <button type="button" onClick={exportarPropinasTurnoCsv} className={botonSecundario}>
+                      <span aria-hidden="true">📥</span> Descargar CSV
                     </button>
                   )}
                 </div>
-              </div>
 
-              <div className="p-4 sm:p-5 space-y-4">
                 {propinasPorMesero.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400">
-                    <span className="text-3xl block mb-2">🪙</span>
-                    <p className="font-semibold text-slate-300">
-                      No hay propinas registradas en este turno
-                    </p>
-                  </div>
+                  <p className="p-6 text-center text-cuerpo">Todavía no hay propinas.</p>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
                     {propinasPorMesero.map((p, idx) => {
-                      const esSinAsignar =
-                        p.mesero?.trim().toLowerCase() === 'sin asignar' ||
-                        !p.mesero
-
+                      const esSinAsignar = p.mesero?.trim().toLowerCase() === 'sin asignar' || !p.mesero
                       return (
                         <div
                           key={p.mesero_id ?? idx}
-                          className={`p-4 rounded-xl border transition-all flex flex-col justify-between ${
-                            esSinAsignar
-                              ? 'bg-amber-950/40 border-amber-500/70 shadow-amber-900/20 ring-1 ring-amber-500/40'
-                              : 'bg-slate-900/80 border-slate-700/80'
-                          }`}
+                          className={`rounded-xl border-2 p-3 ${esSinAsignar ? 'border-amber-700 bg-amber-100' : 'border-slate-300 bg-white'}`}
                         >
-                          {/* Encabezado con nombre del mesero (ancho completo, sin empujar el total) */}
-                          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-700/60 min-w-0">
-                            <div className="flex items-center gap-2 min-w-0 flex-1">
-                              <span className="text-base shrink-0">👤</span>
-                              <h4
-                                className="font-black text-white text-sm sm:text-base truncate"
-                                title={p.mesero || 'Sin asignar'}
-                              >
-                                {p.mesero || 'Sin asignar'}
-                              </h4>
-                            </div>
-                            {esSinAsignar && (
-                              <span className="shrink-0 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-bold">
-                                ⚠️ Sin asignar
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Cuerpo: Total dentro del cuadro y desglose */}
-                          <div className="pt-3 space-y-2.5">
-                            {/* Fila destacada con el total de propinas del mesero */}
-                            <div className="flex items-center justify-between bg-slate-950/60 px-3 py-2 rounded-lg border border-slate-800">
-                              <span className="text-xs font-bold text-slate-300">
-                                Total propinas:
-                              </span>
-                              <span className="text-base sm:text-lg font-black text-amber-400 font-mono">
-                                {formatCOP(p.total)}
-                              </span>
-                            </div>
-
-                            {/* Desglose efectivo vs digital */}
-                            <div className="space-y-1.5 text-xs px-1">
-                              <div className="flex items-center justify-between text-slate-300">
-                                <span className="text-slate-400">
-                                  En efectivo (en caja):
-                                </span>
-                                <span className="font-bold font-mono text-emerald-400">
-                                  {formatCOP(p.en_efectivo)}
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between text-slate-300">
-                                <span className="text-slate-400">
-                                  Por transferir (Nequi/datáfono):
-                                </span>
-                                <span className="font-bold font-mono text-purple-400">
-                                  {formatCOP(p.digital)}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
+                          <h3 className="break-words text-nombre font-extrabold">
+                            {esSinAsignar && <span aria-hidden="true">⚠ </span>}
+                            {p.mesero || 'Sin asignar'}
+                          </h3>
+                          <p className={`text-titulo font-extrabold ${esSinAsignar ? 'text-slate-900' : dinero}`}>{formatCOP(p.total)}</p>
+                          <Renglon nombre="💵 En efectivo" valor={formatCOP(p.en_efectivo)} />
+                          <Renglon nombre="📱 Nequi o datáfono" valor={formatCOP(p.digital)} />
                         </div>
                       )
                     })}
                   </div>
                 )}
 
-                {/* Línea con el total de propinas del turno */}
-                <div className="pt-3 border-t border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-900/40 p-3.5 rounded-xl border border-slate-700/50">
-                  <span className="text-xs sm:text-sm font-bold text-slate-300">
-                    Total de propinas del turno:
-                  </span>
-                  <span className="text-lg sm:text-xl font-black text-amber-400 font-mono">
-                    {formatCOP(totalPropinas)}
-                  </span>
+                <div className="border-t border-slate-300 p-3">
+                  <Renglon nombre="Total de propinas" valor={formatCOP(totalPropinas)} color={dinero} />
                 </div>
-              </div>
-            </div>
-          )}
+              </section>
+            )}
 
-          {/* SECCIÓN: MESAS LIBERADAS SIN COBRO (TAREA 4) */}
-          <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl overflow-hidden shadow-xl">
-            <div className="p-4 sm:p-5 border-b border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <h3 className="text-lg font-black text-white flex items-center gap-2">
-                  <span>🔓</span>
-                  <span>Mesas liberadas sin cobro</span>
-                </h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-rose-950 border border-rose-700/50 text-rose-300 text-xs font-bold">
-                  {liberaciones.length}
-                </span>
-              </div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <p className="text-xs text-slate-400 italic">
-                  * Auditoría de mesas liberadas con consumo sin cobrar en este turno
-                </p>
+            {/* Mesas liberadas sin cobro */}
+            <section className={`${panel} overflow-hidden`}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300 p-3">
+                <h2 className="text-nombre font-extrabold">Mesas liberadas sin cobrar ({liberaciones.length})</h2>
                 {liberaciones.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={exportarLiberacionesCsv}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-rose-300 border border-slate-700 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>📥</span>
-                    <span>Exportar CSV</span>
+                  <button type="button" onClick={exportarLiberacionesCsv} className={botonSecundario}>
+                    <span aria-hidden="true">📥</span> Descargar CSV
                   </button>
                 )}
               </div>
-            </div>
 
-            {liberaciones.length === 0 ? (
-              <div className="py-12 text-center text-slate-400">
-                <span className="text-3xl block mb-2">✅</span>
-                <p className="font-semibold text-slate-300">No hay mesas liberadas sin cobro</p>
-                <p className="text-xs text-slate-500 mt-1">
-                  Todas las mesas del turno han sido cobradas o liberadas sin consumo pendiente.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-slate-200">
-                  <thead className="bg-slate-900/60 text-xs uppercase tracking-wider text-slate-400 font-bold border-b border-slate-700">
-                    <tr>
-                      <th scope="col" className="px-4 py-3">Hora</th>
-                      <th scope="col" className="px-4 py-3">Mesa</th>
-                      <th scope="col" className="px-4 py-3">Motivo</th>
-                      <th scope="col" className="px-4 py-3">Liberada por</th>
-                      <th scope="col" className="px-4 py-3 text-right">Monto no cobrado</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-700/50">
-                    {liberaciones.map((lib, idx) => {
-                      const horaStr = lib.fecha
-                        ? new Date(lib.fecha).toLocaleTimeString('es-CO', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                            hour12: true,
-                          })
-                        : '—'
-                      const numMesa = lib.mesas?.numero ?? lib.mesa_id
-                      return (
-                        <tr key={lib.id ?? idx} className="hover:bg-slate-700/30 transition-colors">
-                          <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-                            {horaStr}
-                          </td>
-                          <td className="px-4 py-3 font-extrabold text-white whitespace-nowrap">
-                            Mesa {numMesa}
-                          </td>
-                          <td className="px-4 py-3 text-slate-300 text-xs font-medium max-w-xs break-words">
-                            {lib.motivo}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-                            {lib.liberada_por_nombre || 'Desconocido'}
-                          </td>
-                          <td className="px-4 py-3 text-right font-black text-rose-400 font-mono whitespace-nowrap">
-                            {formatCOP(lib.monto_no_cobrado)}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-        </>
-      ) : (
-        /* PESTAÑA: HISTÓRICO DE CAJAS */
-        <div className="mt-4 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-2">
-            <div>
-              <h2 className="text-xl font-black text-white flex items-center gap-2">
-                <span>📅</span> Historial de Turnos Cerrados
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                Auditoría y descarga en Excel/CSV de cajas de días anteriores y jornadas finalizadas
-              </p>
-            </div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="text-xs px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-bold">
-                {historicoTurnos.length} turno{historicoTurnos.length !== 1 ? 's' : ''} registrado{historicoTurnos.length !== 1 ? 's' : ''}
-              </span>
-              {historicoTurnos.length > 0 && (
-                <button
-                  type="button"
-                  onClick={exportarHistoricoCajasCsv}
-                  className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-extrabold shadow-md transition-all flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>📥</span>
-                  <span>Exportar Histórico CSV / Excel</span>
-                </button>
+              {liberaciones.length === 0 ? (
+                <p className="p-6 text-center text-cuerpo">✓ Ninguna en este turno.</p>
+              ) : (
+                <ul className="divide-y divide-slate-300">
+                  {liberaciones.map((lib, idx) => {
+                    const horaStr = lib.fecha
+                      ? new Date(lib.fecha).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true })
+                      : '—'
+                    const numMesa = lib.mesas?.numero ?? lib.mesa_id
+                    return (
+                      <li key={lib.id ?? idx} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 p-3">
+                        <div className="min-w-0 flex-1 basis-56">
+                          <p className="text-nombre font-extrabold">Mesa {numMesa}</p>
+                          <p className={`${marcaNota} break-words`}>{lib.motivo}</p>
+                          <p className="text-min">
+                            {horaStr} · {lib.liberada_por_nombre || 'Desconocido'}
+                          </p>
+                        </div>
+                        <span className="ml-auto text-nombre font-extrabold whitespace-nowrap text-red-800">
+                          {formatCOP(lib.monto_no_cobrado)}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
               )}
-            </div>
-          </div>
+            </section>
+          </>
+        )
+      ) : (
+        /* CAJAS ANTERIORES (solo admin) */
+        <>
+          {historicoTurnos.length > 0 && (
+            <button type="button" onClick={exportarHistoricoCajasCsv} className={`${botonSecundario} sm:self-end`}>
+              <span aria-hidden="true">📥</span> Descargar todas (CSV)
+            </button>
+          )}
 
           {errorHistorico && (
-            <div className="p-4 rounded-xl bg-red-950/80 border border-red-600/60 text-red-200 text-xs sm:text-sm font-semibold flex items-center justify-between shadow-lg">
-              <div className="flex items-center gap-2">
-                <span>⚠️</span>
-                <span>{errorHistorico}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void cargarHistorico()}
-                className="text-xs px-2.5 py-1 bg-red-900 hover:bg-red-800 text-white font-bold rounded-lg"
-              >
+            <div role="alert" className={`${avisoError} flex flex-wrap items-center justify-between gap-3`}>
+              <span>{errorHistorico}</span>
+              <button type="button" onClick={() => void cargarHistorico()} className={botonSecundario}>
                 Reintentar
               </button>
             </div>
           )}
 
           {loadingHistorico ? (
-            <div className="py-20 text-center">
-              <div className="w-10 h-10 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4" />
-              <p className="text-slate-400 text-sm">Cargando histórico de turnos...</p>
-            </div>
+            <p className="py-24 text-center text-nombre font-bold">Cargando las cajas...</p>
           ) : historicoTurnos.length === 0 ? (
-            <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-12 text-center shadow-xl">
-              <span className="text-5xl block mb-3">📁</span>
-              <h3 className="text-lg font-black text-white">No hay turnos cerrados en el historial</h3>
-              <p className="text-slate-400 text-sm max-w-md mx-auto mt-1">
-                Cuando se cierre un turno de caja mediante conteo ciego, su resumen consolidado
-                aparecerá aquí para auditoría y consulta.
-              </p>
-            </div>
+            <p className={`${panel} p-6 text-center text-nombre font-bold`}>Todavía no hay cajas cerradas.</p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid gap-3 md:grid-cols-2">
               {historicoTurnos.map((t) => {
-                const fechaApertura = formatFecha(
-                  t.fecha_apertura || t.created_at || (t as Record<string, unknown>).fecha as string | undefined
-                )
-                const fechaCierre = formatFecha(
-                  t.fecha_cierre || t.cerrado_at || (t as Record<string, unknown>).updated_at as string | undefined
-                )
+                const apertura = t.fecha_apertura || t.created_at || ((t as Record<string, unknown>).fecha as string | undefined)
+                const cierre = t.fecha_cierre || t.cerrado_at || ((t as Record<string, unknown>).updated_at as string | undefined)
                 const base = Number(t.base_inicial ?? t.base ?? 0)
                 const esperado = Number(t.efectivo_esperado ?? t.esperado ?? 0)
                 const contado = Number(t.efectivo_contado ?? t.contado ?? 0)
@@ -1683,523 +1306,283 @@ const ControlCaja: React.FC = () => {
                   movsTurno.length > 0
                     ? Math.max(0, ingresosHist - propinasHist)
                     : Number(t.total_vendido ?? t.ingresos_total ?? 0)
-                const esPositiva = diferencia >= 0
 
                 return (
-                  <div
-                    key={t.id}
-                    className="bg-slate-800/80 border border-slate-700/80 rounded-2xl p-5 shadow-xl hover:border-slate-600 transition-all space-y-4"
-                  >
-                    {/* Encabezado del turno */}
-                    <div className="flex items-center justify-between pb-3 border-b border-slate-700/60">
-                      <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 rounded-md bg-slate-700/60 text-slate-300 text-xs font-bold font-mono">
-                          Turno #{t.id}
-                        </span>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-900 text-slate-400 border border-slate-700">
-                          Cerrado
-                        </span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[11px] text-slate-400 block font-medium">Total Vendido</span>
-                        <span className="text-base sm:text-lg font-black text-emerald-400 font-mono">
-                          {formatCOP(totalVendido)}
-                        </span>
-                      </div>
+                  <article key={t.id} className={`${panel} flex flex-col gap-3 p-4`}>
+                    <div>
+                      <h2 className="text-nombre font-extrabold">Abrió {fechaPantalla(apertura)}</h2>
+                      <p className="text-cuerpo">Cerró {fechaPantalla(cierre)}</p>
                     </div>
 
-                    {/* Fechas de apertura y cierre */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-slate-900/60 p-3 rounded-xl border border-slate-800/80">
-                      <div>
-                        <span className="text-slate-400 block text-[11px]">Apertura:</span>
-                        <span className="text-slate-200 font-medium">{fechaApertura}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block text-[11px]">Cierre:</span>
-                        <span className="text-slate-200 font-medium">{fechaCierre}</span>
-                      </div>
+                    <p className={diferencia === 0 ? avisoOk : diferencia > 0 ? avisoAtencion : avisoError}>
+                      {diferencia === 0
+                        ? '✓ La caja cuadró'
+                        : diferencia > 0
+                          ? `⚠ Sobraron ${formatCOP(diferencia)}`
+                          : `✕ Faltaron ${formatCOP(Math.abs(diferencia))}`}
+                    </p>
+
+                    <div className="flex flex-col gap-1">
+                      <Renglon nombre="Vendido" valor={formatCOP(totalVendido)} color={dinero} />
+                      {propinasHist > 0 && <Renglon nombre="Propinas" valor={formatCOP(propinasHist)} />}
+                      <Renglon nombre="Base" valor={formatCOP(base)} />
+                      <Renglon nombre="Debía haber en efectivo" valor={formatCOP(esperado)} />
+                      <Renglon nombre="Se contó" valor={formatCOP(contado)} />
                     </div>
 
-                    {/* Métricas clave: Base, Esperado, Contado, Diferencia */}
-                    <div className="grid grid-cols-2 gap-3 text-xs pt-1">
-                      <div className="bg-slate-900/40 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-[11px] block">Base Inicial</span>
-                        <span className="text-sm font-bold text-slate-200 font-mono">
-                          {formatCOP(base)}
-                        </span>
-                      </div>
-
-                      <div className="bg-slate-900/40 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-[11px] block">Efectivo Esperado</span>
-                        <span className="text-sm font-bold text-slate-200 font-mono">
-                          {formatCOP(esperado)}
-                        </span>
-                      </div>
-
-                      <div className="bg-slate-900/40 p-2.5 rounded-xl border border-slate-800">
-                        <span className="text-slate-400 text-[11px] block">Efectivo Contado</span>
-                        <span className="text-sm font-bold text-white font-mono">
-                          {formatCOP(contado)}
-                        </span>
-                      </div>
-
-                      <div
-                        className={`p-2.5 rounded-xl border ${
-                          esPositiva
-                            ? 'bg-emerald-950/30 border-emerald-700/40'
-                            : 'bg-rose-950/30 border-rose-700/40'
-                        }`}
+                    <div className="mt-auto flex flex-col gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleDescargarExcelTurno(t.id)}
+                        disabled={generandoExcelId !== null}
+                        className={botonSecundario}
                       >
-                        <span className="text-slate-400 text-[11px] block">Diferencia</span>
-                        <span
-                          className={`text-sm font-black font-mono ${
-                            esPositiva ? 'text-emerald-400' : 'text-rose-400'
-                          }`}
-                        >
-                          {esPositiva && diferencia > 0 ? '+' : ''}
-                          {formatCOP(diferencia)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleDescargarExcelTurno(t.id)}
-                      disabled={generandoExcelId !== null}
-                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all disabled:opacity-50"
-                    >
-                      {generandoExcelId === t.id ? 'Generando Excel...' : '📥 Excel del turno (ventas, inventario y egresos)'}
-                    </button>
-                    {avisoExcel?.turnoId === t.id && (
-                      <p className={`text-xs font-semibold ${avisoExcel.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
-                        {avisoExcel.texto}
-                      </p>
-                    )}
-
-                    {movsTurno.length > 0 && (
-                      <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between text-xs">
-                        <span className="text-slate-400">
-                          {movsTurno.length} movimiento{movsTurno.length !== 1 ? 's' : ''}
-                          {propinasHist > 0 ? ` • Propinas: ${formatCOP(propinasHist)}` : ''}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            exportarMovimientosTurnoCsv(t.id, movsTurno, 'historico')
-                          }
-                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-emerald-300 border border-slate-700 font-bold transition-all cursor-pointer flex items-center gap-1"
-                        >
-                          <span>📥</span>
-                          <span>Movimientos CSV</span>
+                        {generandoExcelId === t.id ? 'Generando Excel...' : '📥 Excel del turno'}
+                      </button>
+                      {avisoExcel?.turnoId === t.id && (
+                        <p role="status" className={avisoExcel.ok ? avisoOk : avisoError}>
+                          {avisoExcel.texto}
+                        </p>
+                      )}
+                      {movsTurno.length > 0 && (
+                        <button type="button" onClick={() => exportarMovimientosTurnoCsv(t.id, movsTurno, 'historico')} className={botonSecundario}>
+                          📥 Movimientos (CSV)
                         </button>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                    </div>
+                  </article>
                 )
               })}
             </div>
           )}
-        </div>
+        </>
       )}
 
-      {/* MODAL: REGISTRAR MOVIMIENTO RÁPIDO */}
+      {/* REGISTRAR INGRESO O EGRESO */}
       {modalMovimientoOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-2xl relative text-left">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-700">
-              <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <span>{movTipo === 'ingreso' ? '➕' : '➖'}</span>
-                <span>{movTipo === 'ingreso' ? 'Registrar Ingreso Rápido' : 'Registrar Egreso Rápido'}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!guardandoMovimiento) {
-                    setModalMovimientoOpen(false)
-                    setConfirmandoMovimiento(false)
-                  }
-                }}
-                disabled={guardandoMovimiento}
-                className="text-slate-400 hover:text-white text-xl leading-none font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Paso 2: Confirmación previa requerida con resumen exacto */}
-            {confirmandoMovimiento ? (
-              <div className="py-4 space-y-4">
-                <div className="p-4 rounded-xl bg-slate-900 border border-slate-700 space-y-2">
-                  <p className="text-xs uppercase font-bold tracking-wider text-slate-400">
-                    Confirmación de movimiento
-                  </p>
-                  <p className="text-lg font-black text-white">
-                    {movTipo === 'ingreso' ? 'Ingreso' : 'Egreso'} de {formatCOP(movMonto)} — {movConcepto.trim()}
-                  </p>
-                  <div className="flex flex-wrap gap-2 pt-2 text-xs text-slate-300">
-                    <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                      Categoría: <strong>{movCategoria.replace('_', ' ')}</strong>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700">
-                      Método: <strong>{movMetodoPago}</strong>
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-lg bg-amber-950/60 border border-amber-600/40 text-amber-200 text-xs">
-                  ⚠️ <strong>Atención:</strong> Los movimientos registrados no se pueden modificar ni eliminar.
-                </div>
-
-                <div className="flex gap-3 pt-2">
+        <Dialogo
+          titulo={movTipo === 'ingreso' ? '➕ Nuevo ingreso' : '➖ Nuevo egreso'}
+          onCerrar={() => {
+            if (!guardandoMovimiento) {
+              setModalMovimientoOpen(false)
+              setConfirmandoMovimiento(false)
+            }
+          }}
+          bloqueado={guardandoMovimiento}
+          pie={
+            <>
+              {errorMsg && <p role="alert" className={avisoError}>{errorMsg}</p>}
+              {/* Cada botón lleva su key: así tocar uno no dispara el que aparece en su lugar */}
+              {confirmandoMovimiento ? (
+                <>
                   <button
-                    type="button"
-                    onClick={() => setConfirmandoMovimiento(false)}
-                    disabled={guardandoMovimiento}
-                    className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm transition-all disabled:opacity-50"
-                  >
-                    Editar datos
-                  </button>
-                  <button
+                    key="guardar"
                     type="button"
                     onClick={handleGuardarMovimiento}
                     disabled={guardandoMovimiento || !isOnline}
-                    className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl font-bold text-sm text-white transition-all shadow-lg flex items-center justify-center gap-2 ${
-                      movTipo === 'ingreso'
-                        ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30'
-                        : 'bg-rose-600 hover:bg-rose-500 shadow-rose-600/30'
-                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                    className={botonPrincipal}
                   >
-                    {guardandoMovimiento ? (
-                      <>
-                        <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                        <span>Guardando...</span>
-                      </>
-                    ) : (
-                      <span>Confirmar y Guardar</span>
-                    )}
+                    {guardandoMovimiento ? 'Guardando...' : `Sí, guardar ${nombreTipo} de ${formatCOP(movMonto)}`}
                   </button>
-                </div>
-              </div>
-            ) : (
-              /* Paso 1: Formulario */
-              <form onSubmit={handlePrepararConfirmacion} className="py-4 space-y-4">
-                {/* Concepto */}
-                <div>
-                  <label
-                    htmlFor="mov-concepto"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5"
-                  >
-                    Concepto *
-                  </label>
-                  <input
-                    id="mov-concepto"
-                    type="text"
-                    required
-                    placeholder={
-                      movTipo === 'ingreso'
-                        ? 'Ej. Venta rápida bebidas / gaseosas'
-                        : 'Ej. Bolsa de hielo / compra verduras'
-                    }
-                    value={movConcepto}
-                    onChange={(e) => setMovConcepto(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white placeholder-slate-500 font-medium text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
-                  />
-                </div>
-
-                {/* Monto */}
-                <div>
-                  <label
-                    htmlFor="mov-monto"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5"
-                  >
-                    Monto (Pesos colombianos) *
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold">
-                      $
-                    </span>
-                    <input
-                      id="mov-monto"
-                      type="number"
-                      step="1"
-                      min="1"
-                      required
-                      placeholder="Ej. 12000"
-                      value={movMonto}
-                      onChange={(e) => setMovMonto(e.target.value)}
-                      className="w-full pl-8 pr-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white placeholder-slate-500 font-bold text-base focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
-                    />
-                  </div>
-                  {movMonto && !isNaN(Number(movMonto)) && (
-                    <p className="text-xs text-sky-400 font-bold mt-1">
-                      {formatCOP(movMonto)}
-                    </p>
-                  )}
-                </div>
-
-                {/* Categoría */}
-                <div>
-                  <label
-                    htmlFor="mov-categoria"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5"
-                  >
-                    Categoría *
-                  </label>
-                  <select
-                    id="mov-categoria"
-                    value={movCategoria}
-                    onChange={(e) => setMovCategoria(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-medium text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
-                  >
-                    {(movTipo === 'ingreso' ? CATEGORIAS_INGRESO : CATEGORIAS_EGRESO).map(
-                      (cat) => (
-                        <option key={cat.value} value={cat.value}>
-                          {cat.label}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </div>
-
-                {/* Método de pago */}
-                <div>
-                  <label
-                    htmlFor="mov-metodo-pago"
-                    className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5"
-                  >
-                    Método de pago *
-                  </label>
-                  <select
-                    id="mov-metodo-pago"
-                    value={movMetodoPago}
-                    onChange={(e) =>
-                      setMovMetodoPago(e.target.value as 'efectivo' | 'nequi' | 'datafono')
-                    }
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-medium text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
-                  >
-                    {METODOS_PAGO.map((m) => (
-                      <option key={m.value} value={m.value}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex gap-3 pt-3">
                   <button
+                    key="corregir"
                     type="button"
-                    onClick={() => setModalMovimientoOpen(false)}
-                    className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm transition-all"
+                    onClick={() => setConfirmandoMovimiento(false)}
+                    disabled={guardandoMovimiento}
+                    className={botonSecundario}
                   >
-                    Cancelar
+                    No, corregir
                   </button>
-                  <button
-                    type="submit"
-                    className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl font-bold text-sm text-white transition-all shadow-lg ${
-                      movTipo === 'ingreso'
-                        ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30'
-                        : 'bg-rose-600 hover:bg-rose-500 shadow-rose-600/30'
-                    }`}
-                  >
-                    Continuar
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: CERRAR TURNO (ARQUEO A CIEGAS) */}
-      {modalCerrarOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-2xl p-6 shadow-2xl relative text-left">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-700">
-              <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <span>🔒</span>
-                <span>Cierre de Turno de Caja</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!cerrandoTurno) setModalCerrarOpen(false)
-                }}
-                disabled={cerrandoTurno}
-                className="text-slate-400 hover:text-white text-xl leading-none font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmarCierreTurno} className="py-4 space-y-4">
-              <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-300">
-                <p className="font-bold text-white mb-1">Arqueo ciego de caja</p>
-                <p>
-                  Cuenta físicamente todos los billetes y monedas en efectivo.
-                  El sistema contrastará el valor contado contra el flujo registrado.
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="efectivo-contado-input"
-                  className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5"
-                >
-                  Efectivo físico contado *
-                </label>
+                </>
+              ) : (
+                <button key="continuar" type="submit" form="form-movimiento" className={botonPrincipal}>
+                  Continuar
+                </button>
+              )}
+            </>
+          }
+        >
+          {confirmandoMovimiento ? (
+            <>
+              <p className="text-nombre font-bold">¿Guardar este {nombreTipo}?</p>
+              <p className="text-total font-extrabold">{formatCOP(movMonto)}</p>
+              <p className="break-words text-nombre font-bold">{movConcepto.trim()}</p>
+              <p className="flex flex-wrap items-center gap-2 text-cuerpo">
+                {nombreCategoria(movCategoria)} <MarcaMetodo metodo={movMetodoPago} />
+              </p>
+              <p className={avisoAtencion}>⚠ Después de guardar no se puede cambiar ni borrar.</p>
+            </>
+          ) : (
+            <form id="form-movimiento" onSubmit={handlePrepararConfirmacion} className="flex flex-col gap-4">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="mov-monto" className="text-cuerpo font-bold">Valor</label>
                 <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-base">
-                    $
-                  </span>
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-titulo font-extrabold">$</span>
                   <input
-                    id="efectivo-contado-input"
+                    id="mov-monto"
                     type="number"
+                    inputMode="numeric"
                     step="1"
-                    min="0"
+                    min="1"
                     required
-                    placeholder="Ej. 250000"
-                    value={efectivoContadoInput}
-                    onChange={(e) => setEfectivoContadoInput(e.target.value)}
-                    className="w-full pl-8 pr-3.5 py-3 bg-slate-900 border border-slate-700 rounded-xl text-white placeholder-slate-500 font-black text-lg focus:outline-none focus:ring-2 focus:ring-amber-500 transition-all"
+                    value={movMonto}
+                    onChange={(e) => setMovMonto(e.target.value)}
+                    className={campoDinero}
                   />
                 </div>
-                {efectivoContadoInput && !isNaN(Number(efectivoContadoInput)) && (
-                  <p className="text-xs text-amber-400 font-bold mt-1.5">
-                    Total contado: {formatCOP(efectivoContadoInput)}
-                  </p>
+                {movMonto && !isNaN(Number(movMonto)) && (
+                  <p className={`text-nombre font-extrabold ${dinero}`}>{formatCOP(movMonto)}</p>
                 )}
               </div>
 
-              <div className="flex gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalCerrarOpen(false)}
-                  disabled={cerrandoTurno}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm transition-all disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={cerrandoTurno || !isOnline}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 active:scale-95 text-white font-bold text-sm shadow-lg shadow-amber-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {cerrandoTurno ? (
-                    <>
-                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      <span>Cerrando...</span>
-                    </>
-                  ) : (
-                    <span>Cerrar turno</span>
-                  )}
-                </button>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="mov-concepto" className="text-cuerpo font-bold">¿Para qué fue?</label>
+                <input
+                  id="mov-concepto"
+                  type="text"
+                  required
+                  placeholder={movTipo === 'ingreso' ? 'Ej. venta de gaseosas' : 'Ej. bolsa de hielo'}
+                  value={movConcepto}
+                  onChange={(e) => setMovConcepto(e.target.value)}
+                  className={campo}
+                />
+              </div>
+
+              <div role="group" aria-labelledby="mov-categoria" className="flex flex-col gap-1">
+                <p id="mov-categoria" className="text-cuerpo font-bold">Tipo</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {categoriasMovimiento.map((cat) => (
+                    <button
+                      key={cat.value}
+                      type="button"
+                      aria-pressed={movCategoria === cat.value}
+                      onClick={() => setMovCategoria(cat.value)}
+                      className={botonOpcion(movCategoria === cat.value)}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div role="group" aria-labelledby="mov-metodo-pago" className="flex flex-col gap-1">
+                <p id="mov-metodo-pago" className="text-cuerpo font-bold">
+                  {movTipo === 'ingreso' ? '¿Cómo entró?' : '¿Cómo se pagó?'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {METODOS_PAGO.map((m) => {
+                    const valor = m.value as 'efectivo' | 'nequi' | 'datafono'
+                    const elegido = movMetodoPago === valor
+                    return (
+                      <button
+                        key={valor}
+                        type="button"
+                        aria-pressed={elegido}
+                        onClick={() => setMovMetodoPago(valor)}
+                        className={botonMetodo(valor, elegido)}
+                      >
+                        <span aria-hidden="true">{elegido ? '✓' : iconoMetodo(valor)}</span> {m.label}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             </form>
-          </div>
-        </div>
+          )}
+        </Dialogo>
       )}
 
-      {/* MODAL / VISTA DE RESULTADO DEL CIERRE */}
-      {resultadoCierre && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-          <div className="w-full max-w-lg bg-slate-800 border border-slate-700 rounded-3xl p-6 sm:p-8 shadow-2xl text-left space-y-6">
-            <div className="text-center space-y-2">
-              <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center justify-center text-3xl mx-auto">
-                ✅
-              </div>
-              <h2 className="text-2xl font-black text-white">
-                Turno Cerrado con Éxito
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-400">
-                Resumen del balance y arqueo de caja registrado
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-700/80 text-center">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Esperado
-                </p>
-                <p className="text-lg font-black text-white mt-1">
-                  {formatCOP(resultadoCierre.esperado)}
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-700/80 text-center">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Contado
-                </p>
-                <p className="text-lg font-black text-amber-400 mt-1">
-                  {formatCOP(resultadoCierre.contado)}
-                </p>
-              </div>
-
-              <div className="p-4 rounded-2xl bg-slate-900 border border-slate-700/80 text-center">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Diferencia
-                </p>
-                <p
-                  className={`text-lg font-black mt-1 ${
-                    resultadoCierre.diferencia === 0
-                      ? 'text-emerald-400'
-                      : resultadoCierre.diferencia > 0
-                      ? 'text-sky-400'
-                      : 'text-rose-400'
-                  }`}
-                >
-                  {resultadoCierre.diferencia > 0 ? '+' : ''}
-                  {formatCOP(resultadoCierre.diferencia)}
-                </p>
-              </div>
-            </div>
-
-            <div
-              className={`p-4 rounded-xl text-xs font-bold flex items-center gap-3 ${
-                resultadoCierre.diferencia === 0
-                  ? 'bg-emerald-950/80 border border-emerald-600/50 text-emerald-300'
-                  : resultadoCierre.diferencia > 0
-                  ? 'bg-sky-950/80 border border-sky-600/50 text-sky-300'
-                  : 'bg-rose-950/80 border border-rose-600/50 text-rose-300'
-              }`}
-            >
-              <span className="text-xl">
-                {resultadoCierre.diferencia === 0 ? '🎯' : resultadoCierre.diferencia > 0 ? '📈' : '📉'}
-              </span>
-              <span>
-                {resultadoCierre.diferencia === 0
-                  ? 'Cuadre perfecto: El dinero contado coincide exactamente con el flujo del turno.'
-                  : resultadoCierre.diferencia > 0
-                  ? `Sobrante en caja de ${formatCOP(resultadoCierre.diferencia)}.`
-                  : `Faltante en caja de ${formatCOP(Math.abs(resultadoCierre.diferencia))}.`}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => void handleDescargarExcelTurno(resultadoCierre.turnoId)}
-                disabled={generandoExcelId !== null}
-                className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-emerald-600/30 transition-all text-center disabled:opacity-50"
-              >
-                {generandoExcelId !== null ? 'Generando Excel...' : '📥 Descargar Excel del turno'}
+      {/* CERRAR TURNO (arqueo a ciegas) */}
+      {modalCerrarOpen && (
+        <Dialogo
+          titulo="🔒 Cerrar turno"
+          onCerrar={() => {
+            if (!cerrandoTurno) setModalCerrarOpen(false)
+          }}
+          bloqueado={cerrandoTurno}
+          pie={
+            <>
+              {errorMsg && <p role="alert" className={avisoError}>{errorMsg}</p>}
+              <button type="submit" form="form-cierre" disabled={cerrandoTurno || !isOnline} className={botonPrincipal}>
+                {cerrandoTurno
+                  ? 'Cerrando...'
+                  : contadoEscrito
+                    ? `Cerrar turno con ${formatCOP(efectivoContadoInput)}`
+                    : 'Cerrar turno'}
               </button>
-              {avisoExcel && (
-                <p className={`text-xs font-semibold text-center ${avisoExcel.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
-                  {avisoExcel.texto}
-                </p>
-              )}
+            </>
+          }
+        >
+          <form id="form-cierre" onSubmit={handleConfirmarCierreTurno} className="flex flex-col gap-3">
+            <label htmlFor="efectivo-contado-input" className="text-nombre font-bold">
+              Cuenta los billetes y monedas de la caja. ¿Cuánto hay?
+            </label>
+            <div className="relative">
+              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-titulo font-extrabold">$</span>
+              <input
+                id="efectivo-contado-input"
+                type="number"
+                inputMode="numeric"
+                step="1"
+                min="0"
+                required
+                value={efectivoContadoInput}
+                onChange={(e) => setEfectivoContadoInput(e.target.value)}
+                className={campoDinero}
+              />
             </div>
+            <p className={avisoAtencion}>⚠ Después de cerrar no se puede corregir.</p>
+          </form>
+        </Dialogo>
+      )}
 
-            <button
-              type="button"
-              onClick={handleFinalizarCierre}
-              disabled={generandoExcelId !== null}
-              className="w-full min-h-[48px] py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition-all text-center"
-            >
-              Aceptar y Volver a Apertura
+      {/* RESULTADO DEL CIERRE */}
+      {resultadoCierre && (
+        <Dialogo
+          titulo="✓ Turno cerrado"
+          onCerrar={handleFinalizarCierre}
+          bloqueado={generandoExcelId !== null}
+          pie={
+            <button type="button" onClick={handleFinalizarCierre} disabled={generandoExcelId !== null} className={botonPrincipal}>
+              Volver a la caja
             </button>
+          }
+        >
+          <p
+            className={`${
+              resultadoCierre.diferencia === 0 ? avisoOk : resultadoCierre.diferencia > 0 ? avisoAtencion : avisoError
+            } !text-titulo text-center`}
+          >
+            {resultadoCierre.diferencia === 0
+              ? '✓ La caja cuadra'
+              : resultadoCierre.diferencia > 0
+                ? `⚠ Sobran ${formatCOP(resultadoCierre.diferencia)}`
+                : `✕ Faltan ${formatCOP(Math.abs(resultadoCierre.diferencia))}`}
+          </p>
+
+          <div className="flex flex-col gap-2">
+            <Renglon nombre="Debía haber" valor={formatCOP(resultadoCierre.esperado)} />
+            <Renglon nombre="Se contó" valor={formatCOP(resultadoCierre.contado)} />
+            <Renglon
+              nombre="Diferencia"
+              valor={`${resultadoCierre.diferencia > 0 ? '+' : ''}${formatCOP(resultadoCierre.diferencia)}`}
+            />
           </div>
-        </div>
+
+          <button
+            type="button"
+            onClick={() => void handleDescargarExcelTurno(resultadoCierre.turnoId)}
+            disabled={generandoExcelId !== null}
+            className={botonSecundario}
+          >
+            {generandoExcelId !== null ? 'Generando Excel...' : '📥 Descargar Excel del turno'}
+          </button>
+          {avisoExcel && (
+            <p role="status" className={avisoExcel.ok ? avisoOk : avisoError}>
+              {avisoExcel.texto}
+            </p>
+          )}
+        </Dialogo>
       )}
     </div>
   )

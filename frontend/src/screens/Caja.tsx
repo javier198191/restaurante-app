@@ -1,5 +1,31 @@
 import React, { useState } from 'react'
-import { useCajaRealtime } from '../hooks/useCajaRealtime'
+import { useCajaRealtime, type PedidoCaja } from '../hooks/useCajaRealtime'
+import {
+  avisoAtencion, avisoError, avisoOk, botonElegido, botonSecundario, cantidadPlato,
+  marcaNota, marcaParaLlevar, panel,
+} from '../lib/estilos'
+
+/** Platos de una comanda, con cómo se preparan */
+const Platos: React.FC<{ items: PedidoCaja['items'] }> = ({ items }) => (
+  <ul className="flex flex-col gap-2">
+    {items.map((item, idx) => (
+      <li key={idx} className="flex items-start gap-2">
+        <span className={cantidadPlato}>{item.cantidad}</span>
+        <div className="min-w-0 flex flex-col items-start gap-1">
+          <span className="flex min-h-[40px] items-center break-words text-nombre font-bold leading-tight">
+            {item.productos?.nombre || 'Plato sin nombre'}
+          </span>
+          {item.es_para_llevar && (
+            <span className={marcaParaLlevar}>
+              🥡 Para llevar{item.envase_nombre ? ` (${item.envase_nombre})` : ''}
+            </span>
+          )}
+          {item.nota && <span className={marcaNota}>{item.nota}</span>}
+        </div>
+      </li>
+    ))}
+  </ul>
+)
 
 export const Caja: React.FC = () => {
   const { pendientesImprimir, pedidosRecientes, reintentar, reimprimir, loading } =
@@ -27,12 +53,9 @@ export const Caja: React.FC = () => {
     return `${pId}`
   }
 
-  const handleAction = async (
-    pedido: { id: number; pedido_id?: number; ronda_id?: number; ronda_numero?: number; numero_ronda?: number },
-    isReprint: boolean
-  ) => {
+  const handleAction = async (pedido: PedidoCaja, isReprint: boolean) => {
     const targetId = pedido.ronda_id ?? pedido.id
-    const labelPedido = formatNumeroPedido(pedido)
+    const mesa = `mesa ${pedido.mesa_numero ?? pedido.mesa_id}`
     setProcessingId(targetId)
     setNotification(null)
 
@@ -41,19 +64,19 @@ export const Caja: React.FC = () => {
       if (exito) {
         setNotification({
           tipo: 'success',
-          texto: `✅ Pedido #${labelPedido} enviado con éxito a la impresora.`,
+          texto: `✓ Se envió a la impresora: ${mesa}.`,
         })
       } else {
         setNotification({
           tipo: 'error',
-          texto: `❌ Falló el envío del Pedido #${labelPedido}. Verifica la conexión e IP de la impresora.`,
+          texto: `No se pudo imprimir la ${mesa}. Revisa que la impresora esté encendida y con papel, y vuelve a intentar.`,
         })
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Error al comunicarse con la impresora'
+      const msg = err instanceof Error ? err.message : 'No se pudo hablar con la impresora.'
       setNotification({
         tipo: 'error',
-        texto: `❌ ${msg}`,
+        texto: msg,
       })
     } finally {
       setProcessingId(null)
@@ -64,233 +87,121 @@ export const Caja: React.FC = () => {
     if (!fechaStr) return ''
     try {
       const d = new Date(fechaStr)
-      return d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      return d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit', hour12: true })
     } catch {
       return fechaStr
     }
   }
 
-  return (
-    <div className="w-full max-w-5xl mx-auto px-4 py-6 text-left">
-      {/* Encabezado de la pantalla de caja */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-800">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-            Tablet de Caja — Impresión
-          </h1>
-          <p className="text-slate-400 text-sm mt-1">
-            Escucha pedidos nuevos en tiempo real y gestiona la impresora térmica Epson
-          </p>
-        </div>
+  const imprimiendo = (pedido: PedidoCaja) => processingId === (pedido.ronda_id ?? pedido.id)
 
-        {/* Indicador de configuración de impresora */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-xs text-slate-300 shrink-0">
-          <span className={`w-2.5 h-2.5 rounded-full ${printerIp ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-          <span>
-            IP Impresora:{' '}
-            <strong className="text-white font-mono">{printerIp || 'No configurada (.env)'}</strong>
-          </span>
-        </div>
+  // Varias comandas pueden ser del mismo pedido: la llave usa la ronda o la cuenta
+  const llave = (pedido: PedidoCaja) =>
+    pedido.tipo === 'cuenta' ? `c${pedido.solicitud_id}` : `r${pedido.ronda_id ?? `p${pedido.id}`}`
+
+  return (
+    <div className="w-full max-w-5xl mx-auto px-3 sm:px-6 py-4 text-left flex flex-col gap-4 text-slate-900">
+      <div className="flex items-baseline justify-between gap-3 flex-wrap">
+        <h1 className="text-titulo font-extrabold">Impresión</h1>
+        {printerIp && <p className="text-min">Impresora: {printerIp}</p>}
       </div>
 
-      {/* Alerta de notificación temporal */}
+      {!printerIp && (
+        <p role="alert" className={avisoAtencion}>
+          ⚠ La impresora no está configurada. Avisa al administrador.
+        </p>
+      )}
+
+      {/* Flota abajo para que se vea aunque se haya tocado un pedido del final de la lista */}
       {notification && (
         <div
           role="alert"
-          className={`mt-4 p-4 rounded-xl text-sm font-semibold flex items-center justify-between shadow-lg transition-all animate-in fade-in duration-200 ${
-            notification.tipo === 'success'
-              ? 'bg-emerald-950/80 border border-emerald-500 text-emerald-200'
-              : 'bg-red-950/80 border border-red-500 text-red-200'
-          }`}
+          className={`${notification.tipo === 'success' ? avisoOk : avisoError} fixed bottom-24 lg:bottom-6 inset-x-3 z-50 mx-auto max-w-lg flex items-center justify-between gap-3`}
         >
           <span>{notification.texto}</span>
-          <button
-            type="button"
-            onClick={() => setNotification(null)}
-            className="text-xs px-2.5 py-1 rounded-lg bg-black/30 hover:bg-black/50 text-white"
-          >
-            ✕
+          <button type="button" onClick={() => setNotification(null)} className={`${botonSecundario} shrink-0`}>
+            ✕ Cerrar
           </button>
         </div>
       )}
 
-      {/* SECCIÓN DESTACADA: Pendientes de Impresión */}
       {pendientesImprimir.length > 0 && (
-        <div className="mt-6 p-4 sm:p-5 rounded-2xl bg-amber-950/40 border-2 border-amber-500/80 shadow-xl shadow-amber-950/30">
-          <div className="flex items-center gap-3 mb-4">
-            <span className="w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-lg border border-amber-500/40">
-              ⚠️
-            </span>
-            <div>
-              <h2 className="text-lg font-bold text-amber-200">
-                Pedidos Pendientes de Impresión ({pendientesImprimir.length})
-              </h2>
-              <p className="text-xs text-amber-400/80">
-                No pudieron imprimirse automáticamente. Comprueba que la impresora tenga papel y esté encendida.
-              </p>
-            </div>
+        <section className="flex flex-col gap-3 rounded-2xl border-2 border-amber-700 bg-amber-100 p-3">
+          <div>
+            <h2 className="text-nombre font-extrabold">⚠ Sin imprimir ({pendientesImprimir.length})</h2>
+            <p className="text-cuerpo">Revisa que la impresora esté encendida y con papel.</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             {pendientesImprimir.map((pedido) => (
-              <div
-                key={pedido.id}
-                className="p-4 rounded-xl bg-slate-900/90 border border-amber-500/40 flex flex-col justify-between gap-3 shadow-md"
-              >
-                <div>
-                  <div className="flex items-center justify-between border-b border-slate-800 pb-2 mb-2">
-                    <span className="font-extrabold text-white text-base">
-                      Mesa {pedido.mesa_numero ?? pedido.mesa_id}
-                    </span>
-                    <span className="text-xs font-mono text-amber-400 font-bold bg-amber-950/80 px-2 py-0.5 rounded border border-amber-800">
-                      Pedido #{formatNumeroPedido(pedido)}
-                    </span>
-                  </div>
-
-                  <ul className="text-xs text-slate-300 space-y-1 my-2">
-                    {pedido.items.map((item, idx) => (
-                      <li key={idx} className="flex flex-col">
-                        <span className="font-semibold flex items-center gap-1.5 flex-wrap">
-                          <span>
-                            {item.cantidad}x {item.productos?.nombre || `Producto #${item.producto_id}`}
-                          </span>
-                          {item.es_para_llevar && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black">
-                              🥡 PARA LLEVAR{item.envase_nombre ? ` (${item.envase_nombre})` : ''}
-                            </span>
-                          )}
-                        </span>
-                        {item.nota && (
-                          <span className="text-amber-300 italic pl-3">* {item.nota}</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+              <article key={llave(pedido)} className={`${panel} flex flex-col gap-3 p-3`}>
+                <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                  <h3 className="text-titulo font-extrabold">Mesa {pedido.mesa_numero ?? pedido.mesa_id}</h3>
+                  <span className="text-min">
+                    {pedido.tipo === 'cuenta' ? '🧾 Cuenta' : `Pedido #${formatNumeroPedido(pedido)}`}
+                  </span>
                 </div>
+
+                <Platos items={pedido.items} />
 
                 <button
                   type="button"
                   onClick={() => handleAction(pedido, false)}
-                  disabled={processingId === (pedido.ronda_id ?? pedido.id)}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-xl font-bold text-sm bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 disabled:bg-slate-700 disabled:text-slate-500 transition-all shadow-md shadow-amber-500/20 flex items-center justify-center gap-2"
+                  disabled={imprimiendo(pedido)}
+                  className={`${botonElegido} mt-auto w-full !min-h-[64px]`}
                 >
-                  {processingId === (pedido.ronda_id ?? pedido.id) ? (
-                    <span>Imprimiendo...</span>
-                  ) : (
-                    <span>🔄 Reintentar impresión</span>
-                  )}
+                  {imprimiendo(pedido) ? 'Imprimiendo...' : '🖨️ Imprimir de nuevo'}
                 </button>
-              </div>
+              </article>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* SECCIÓN PRINCIPAL: Últimos pedidos recibidos */}
-      <div className="mt-8">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-xl font-bold text-white">Últimos Pedidos Recibidos</h2>
-          <span className="text-xs text-slate-400">
-            Escuchando en tiempo real vía Supabase Channel
-          </span>
-        </div>
+      <section className="flex flex-col gap-3">
+        <h2 className="text-nombre font-extrabold">Últimos pedidos</h2>
 
         {loading ? (
-          <div className="text-center py-12 text-slate-400">
-            <div className="w-8 h-8 border-3 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-3" />
-            <p>Cargando registro de pedidos...</p>
-          </div>
+          <p className="py-16 text-center text-nombre font-bold">Cargando pedidos...</p>
         ) : pedidosRecientes.length === 0 ? (
-          <div className="text-center py-16 px-4 rounded-2xl bg-slate-800/40 border border-slate-800">
-            <span className="text-3xl">📭</span>
-            <p className="text-slate-300 font-medium mt-2">No hay pedidos recibidos todavía</p>
-            <p className="text-xs text-slate-500 mt-1">
-              Los nuevos pedidos enviados por los meseros aparecerán e imprimirán automáticamente aquí.
-            </p>
-          </div>
+          <p className={`${panel} p-6 text-center text-nombre font-bold`}>Todavía no hay pedidos.</p>
         ) : (
-          <div className="space-y-3">
-            {pedidosRecientes.map((pedido) => (
-              <div
-                key={pedido.id}
-                className="p-4 rounded-2xl bg-slate-800/80 border border-slate-700/70 hover:border-slate-600 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
-              >
-                {/* Información del pedido */}
-                <div className="flex-1">
-                  <div className="flex items-center gap-3 flex-wrap mb-1.5">
-                    <span className="font-extrabold text-white text-lg">
-                      Mesa {pedido.mesa_numero ?? pedido.mesa_id}
-                    </span>
-                    <span className="font-mono text-xs text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
-                      Pedido #{formatNumeroPedido(pedido)}
-                    </span>
-                    {pedido.fecha_apertura && (
-                      <span className="text-xs text-slate-400">
-                        🕒 {formatHora(pedido.fecha_apertura)}
-                      </span>
-                    )}
-
-                    {/* Estado del ticket */}
-                    <span
-                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
-                        pedido.impreso
-                          ? 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
-                          : 'bg-amber-950/80 text-amber-300 border-amber-800'
-                      }`}
-                    >
-                      {pedido.impreso ? '✅ Impreso' : '⏳ Pendiente'}
-                    </span>
-                  </div>
-
-                  {/* Resumen de items del pedido */}
-                  <div className="text-sm text-slate-300 space-y-0.5 mt-2">
-                    {pedido.items.map((it, idx) => (
-                      <div key={idx} className="flex items-baseline gap-2 flex-wrap">
-                        <span className="font-bold text-slate-200">
-                          {it.cantidad}x {it.productos?.nombre || `Item #${it.producto_id}`}
-                        </span>
-                        {it.es_para_llevar && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black">
-                            🥡 PARA LLEVAR{it.envase_nombre ? ` (${it.envase_nombre})` : ''}
-                          </span>
-                        )}
-                        {it.nota && (
-                          <span className="text-xs text-amber-300 italic">
-                            ({it.nota})
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+          pedidosRecientes.map((pedido) => (
+            <article key={llave(pedido)} className={`${panel} flex flex-col gap-3 p-3 md:flex-row md:items-center md:justify-between`}>
+              <div className="min-w-0 flex-1 flex flex-col gap-2">
+                <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+                  <h3 className="text-titulo font-extrabold">Mesa {pedido.mesa_numero ?? pedido.mesa_id}</h3>
+                  <span
+                    className={`rounded-lg px-2 py-0.5 text-cuerpo font-bold ${
+                      pedido.impreso ? 'bg-emerald-200 text-emerald-950' : 'bg-amber-300 text-slate-900'
+                    }`}
+                  >
+                    {pedido.impreso ? '✓ Impreso' : '⚠ Sin imprimir'}
+                  </span>
+                  <span className="text-min">
+                    {pedido.fecha_apertura ? `${formatHora(pedido.fecha_apertura)} · ` : ''}
+                    Pedido #{formatNumeroPedido(pedido)}
+                  </span>
                 </div>
-
-                {/* Acciones de impresión */}
-                <div className="flex items-center gap-2 shrink-0">
-                  {pedido.impreso ? (
-                    <button
-                      type="button"
-                      onClick={() => handleAction(pedido, true)}
-                      disabled={processingId === (pedido.ronda_id ?? pedido.id)}
-                      className="min-h-[44px] px-4 py-2 rounded-xl font-bold text-xs sm:text-sm bg-slate-700 hover:bg-slate-600 active:scale-95 text-slate-100 disabled:bg-slate-800 disabled:text-slate-600 transition-all border border-slate-600 flex items-center justify-center gap-1.5"
-                    >
-                      {processingId === (pedido.ronda_id ?? pedido.id) ? 'Reimprimiendo...' : '🖨️ Reimprimir'}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleAction(pedido, false)}
-                      disabled={processingId === (pedido.ronda_id ?? pedido.id)}
-                      className="min-h-[44px] px-4 py-2 rounded-xl font-bold text-xs sm:text-sm bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 disabled:bg-slate-800 disabled:text-slate-600 transition-all shadow-md shadow-amber-500/20 flex items-center justify-center gap-1.5"
-                    >
-                      {processingId === (pedido.ronda_id ?? pedido.id) ? 'Imprimiendo...' : '🔄 Reintentar impresión'}
-                    </button>
-                  )}
-                </div>
+                <Platos items={pedido.items} />
               </div>
-            ))}
-          </div>
+
+              <button
+                type="button"
+                onClick={() => handleAction(pedido, pedido.impreso)}
+                disabled={imprimiendo(pedido)}
+                className={`${pedido.impreso ? botonSecundario : botonElegido} shrink-0 md:w-56`}
+              >
+                {imprimiendo(pedido)
+                  ? 'Imprimiendo...'
+                  : pedido.impreso
+                    ? '🖨️ Reimprimir'
+                    : '🖨️ Imprimir de nuevo'}
+              </button>
+            </article>
+          ))
         )}
-      </div>
+      </section>
     </div>
   )
 }

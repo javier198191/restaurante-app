@@ -3,6 +3,11 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError, mensajeDeEdgeFunction } from '../lib/errors'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
+import {
+  avisoAtencion, avisoError, avisoOk, botonElegido, botonOpcion, botonPeligro, botonPeligroLleno,
+  botonPrincipal, botonSecundario, campo, panel,
+} from '../lib/estilos'
+import Dialogo from '../components/ui/Dialogo'
 
 export interface Empleado {
   id: string
@@ -15,6 +20,8 @@ export interface Empleado {
 }
 
 type RolEmpleado = 'mesero' | 'cajero' | 'admin'
+
+const CARGOS: Record<string, string> = { mesero: 'Mesero', cajero: 'Cajero', admin: 'Administrador' }
 
 const formatFechaCorta = (fechaStr?: string | null): string => {
   if (!fechaStr) return 'Nunca'
@@ -70,6 +77,9 @@ const Personal: React.FC = () => {
 
   // Estado para activar/desactivar acceso
   const [procesandoToggleId, setProcesandoToggleId] = useState<string | null>(null)
+
+  // Empleado al que se va a dar de baja o reactivar, pendiente de confirmar
+  const [porConfirmar, setPorConfirmar] = useState<Empleado | null>(null)
 
   // Cargar lista de empleados mediante la RPC segura listar_empleados_admin
   const cargarEmpleados = useCallback(async () => {
@@ -147,11 +157,11 @@ const Personal: React.FC = () => {
       return
     }
     if (!emailLimpio || !emailLimpio.includes('@')) {
-      setModalCrearError('Por favor ingresa un correo electrónico válido.')
+      setModalCrearError('Escribe un correo válido.')
       return
     }
     if (!password || password.length < 6) {
-      setModalCrearError('La contraseña debe tener mínimo 6 caracteres.')
+      setModalCrearError('La contraseña debe tener mínimo 6 letras o números.')
       return
     }
 
@@ -165,7 +175,7 @@ const Personal: React.FC = () => {
         nombre: nombreLimpio,
       })
 
-      setSuccessMsg(`✅ Empleado "${nombreLimpio}" creado exitosamente con rol de ${empleadoRole}.`)
+      setSuccessMsg(`${nombreLimpio} quedó como ${CARGOS[empleadoRole].toLowerCase()}.`)
       setModalCrearOpen(false)
       await cargarEmpleados()
     } catch (err: unknown) {
@@ -201,7 +211,7 @@ const Personal: React.FC = () => {
       return
     }
     if (empleadoEditando.id === user?.id && editRole !== 'admin') {
-      setModalEditarError('No puedes quitarte a ti mismo el rol de administrador.')
+      setModalEditarError('No puedes quitarte el cargo de administrador.')
       return
     }
 
@@ -214,7 +224,7 @@ const Personal: React.FC = () => {
         role: editRole,
       })
 
-      setSuccessMsg(`✅ Datos y rol de "${nombreLimpio}" actualizados a ${editRole}.`)
+      setSuccessMsg(`Guardado: ${nombreLimpio}, ${CARGOS[editRole].toLowerCase()}.`)
       setModalEditarOpen(false)
       setEmpleadoEditando(null)
       await cargarEmpleados()
@@ -241,11 +251,11 @@ const Personal: React.FC = () => {
     setModalPasswordError(null)
 
     if (nuevaPassword.length < 6) {
-      setModalPasswordError('La nueva contraseña debe tener al menos 6 caracteres.')
+      setModalPasswordError('La contraseña debe tener mínimo 6 letras o números.')
       return
     }
     if (nuevaPassword !== confirmarPassword) {
-      setModalPasswordError('Las contraseñas ingresadas no coinciden.')
+      setModalPasswordError('Las dos contraseñas no son iguales.')
       return
     }
 
@@ -257,9 +267,7 @@ const Personal: React.FC = () => {
         password: nuevaPassword,
       })
 
-      setSuccessMsg(
-        `✅ Contraseña actualizada para "${empleadoPassword.nombre || empleadoPassword.email}".`
-      )
+      setSuccessMsg(`Contraseña cambiada: ${empleadoPassword.nombre || empleadoPassword.email}.`)
       setModalPasswordOpen(false)
       setEmpleadoPassword(null)
     } catch (err: unknown) {
@@ -278,11 +286,6 @@ const Personal: React.FC = () => {
     }
 
     const nuevoEstado = emp.activo === false
-    const verbo = nuevoEstado ? 'reactivar' : 'desactivar y bloquear el acceso de'
-    if (!confirm(`¿Confirmas que deseas ${verbo} "${emp.nombre || emp.email}"?`)) {
-      return
-    }
-
     setProcesandoToggleId(emp.id)
     setErrorMsg(null)
     setSuccessMsg(null)
@@ -295,8 +298,8 @@ const Personal: React.FC = () => {
 
       setSuccessMsg(
         nuevoEstado
-          ? `✅ Acceso reactivado para "${emp.nombre || emp.email}".`
-          : `🚫 Acceso bloqueado y sesiones cerradas para "${emp.nombre || emp.email}".`
+          ? `${emp.nombre || emp.email} puede volver a entrar.`
+          : `${emp.nombre || emp.email} quedó de baja.`
       )
       await cargarEmpleados()
     } catch (err: unknown) {
@@ -354,13 +357,7 @@ const Personal: React.FC = () => {
   if (role && role !== 'admin') {
     return (
       <div className="w-full max-w-xl mx-auto px-4 py-16 text-center">
-        <div className="bg-slate-800/80 border border-slate-700 rounded-2xl p-6 sm:p-8 shadow-xl">
-          <span className="text-4xl block mb-3">🚫</span>
-          <h2 className="text-xl font-black text-white">Acceso Restringido</h2>
-          <p className="text-sm text-slate-400 mt-2">
-            El módulo de Gestión de Personal solo está disponible para usuarios con rol de administrador.
-          </p>
-        </div>
+        <p className={avisoAtencion}>Solo el administrador puede ver el personal.</p>
       </div>
     )
   }
@@ -369,593 +366,259 @@ const Personal: React.FC = () => {
   const totalInactivos = empleados.length - totalActivos
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-4 py-6 text-left flex flex-col gap-6">
-      {/* Mensajes de alerta generales */}
-      {errorMsg && (
-        <div
-          role="alert"
-          className="p-4 rounded-xl bg-red-950/90 border border-red-600/60 text-red-100 text-sm font-semibold flex items-start justify-between shadow-lg"
-        >
-          <div className="flex items-center gap-3">
-            <span className="text-xl">🚨</span>
-            <p>{errorMsg}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setErrorMsg(null)}
-            className="text-red-300 hover:text-white text-lg font-bold ml-4"
-          >
-            ✕
-          </button>
+    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 text-left flex flex-col gap-4 text-slate-900">
+      {(errorMsg || successMsg) && (
+        <div className="fixed inset-x-3 top-3 lg:top-[84px] z-50 mx-auto flex max-w-xl flex-col gap-2">
+          {errorMsg && (
+            <div role="alert" className={`${avisoError} flex items-center justify-between gap-3 shadow-lg`}>
+              <span>⚠ {errorMsg}</span>
+              <button type="button" onClick={() => setErrorMsg(null)} className={botonSecundario}>
+                Cerrar
+              </button>
+            </div>
+          )}
+          {successMsg && (
+            <div role="status" className={`${avisoOk} flex items-center justify-between gap-3 shadow-lg`}>
+              <span>✓ {successMsg}</span>
+              <button type="button" onClick={() => setSuccessMsg(null)} className={botonSecundario}>
+                Cerrar
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {successMsg && (
-        <div
-          role="status"
-          className="p-4 rounded-xl bg-emerald-950/90 border border-emerald-600/60 text-emerald-100 text-sm font-semibold flex items-center justify-between shadow-lg animate-in fade-in"
-        >
-          <div className="flex items-center gap-3">
-            <span className="text-xl">✅</span>
-            <p>{successMsg}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setSuccessMsg(null)}
-            className="text-emerald-300 hover:text-white text-lg font-bold ml-4"
-          >
-            ✕
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-titulo font-extrabold">Personal</h1>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => void cargarEmpleados()} disabled={loading} className={botonSecundario}>
+            Actualizar
           </button>
-        </div>
-      )}
-
-      {/* Encabezado y Acciones */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-800">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight flex items-center gap-2">
-            <span>👥</span> Gestión de Personal
-          </h1>
-          <p className="text-slate-400 text-sm mt-1">
-            Altas, cambio de rol, restablecimiento de contraseñas y bloqueo inmediato de acceso
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onClick={() => void cargarEmpleados()}
-            disabled={loading}
-            className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition-all cursor-pointer"
-          >
-            🔄 Actualizar
-          </button>
-
           {empleadosFiltrados.length > 0 && (
-            <button
-              type="button"
-              onClick={handleExportarPersonalCsv}
-              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-bold border border-slate-700 transition-all cursor-pointer flex items-center gap-1.5"
-            >
-              <span>📥</span>
-              <span>Exportar CSV</span>
+            <button type="button" onClick={handleExportarPersonalCsv} className={botonSecundario}>
+              Descargar en Excel
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={handleAbrirModalCrear}
-            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-sm shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <span>➕</span>
-            <span>Nuevo Empleado</span>
-          </button>
         </div>
+        <button type="button" onClick={handleAbrirModalCrear} className={`${botonElegido} w-full sm:w-auto`}>
+          + Nuevo empleado
+        </button>
       </div>
 
-      {/* Filtros y Buscador */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-slate-800/60 p-3.5 rounded-2xl border border-slate-700/80">
-        <div className="relative flex-1">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
-            🔍
-          </span>
-          <input
-            type="text"
-            value={busqueda}
-            onChange={(e) => setBusqueda(e.target.value)}
-            placeholder="Buscar empleado por nombre o correo..."
-            className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          <select
-            value={filtroRol}
-            onChange={(e) => setFiltroRol(e.target.value as 'todos' | RolEmpleado)}
-            className="px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
-          >
-            <option value="todos">Todos los roles</option>
-            <option value="admin">👑 Administradores</option>
-            <option value="cajero">💰 Cajeros</option>
-            <option value="mesero">🍽️ Meseros</option>
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input type="text" value={busqueda} onChange={(e) => setBusqueda(e.target.value)} aria-label="Buscar por nombre o correo" placeholder="Buscar por nombre o correo" className={campo} />
+          <select aria-label="Cargo" value={filtroRol} onChange={(e) => setFiltroRol(e.target.value as 'todos' | RolEmpleado)} className={`${campo} sm:!w-64`}>
+            <option value="todos">Todos los cargos</option>
+            <option value="admin">Administradores</option>
+            <option value="cajero">Cajeros</option>
+            <option value="mesero">Meseros</option>
           </select>
-
-          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-700">
-            <button
-              type="button"
-              onClick={() => setFiltroEstado('todos')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                filtroEstado === 'todos' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Todos ({empleados.length})
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ['todos', 'Todos', empleados.length],
+              ['activos', 'Activos', totalActivos],
+              ['inactivos', 'De baja', totalInactivos],
+            ] as const
+          ).map(([valor, texto, cuantos]) => (
+            <button key={valor} type="button" aria-pressed={filtroEstado === valor} onClick={() => setFiltroEstado(valor)} className={botonOpcion(filtroEstado === valor)}>
+              {texto} ({cuantos})
             </button>
-            <button
-              type="button"
-              onClick={() => setFiltroEstado('activos')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                filtroEstado === 'activos'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-emerald-400 hover:text-white'
-              }`}
-            >
-              Activos ({totalActivos})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltroEstado('inactivos')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                filtroEstado === 'inactivos'
-                  ? 'bg-rose-600 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Bajas ({totalInactivos})
-            </button>
-          </div>
+          ))}
         </div>
       </div>
 
-      {/* Tabla de Empleados */}
       {loading ? (
-        <div className="py-20 text-center">
-          <div className="w-10 h-10 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-slate-400 text-sm">Cargando personal registrado...</p>
-        </div>
+        <p className="py-16 text-center text-nombre font-bold">Cargando el personal...</p>
       ) : empleadosFiltrados.length === 0 ? (
-        <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl p-10 text-center shadow-xl">
-          <span className="text-5xl block mb-3">🧑‍🍳</span>
-          <h3 className="text-lg font-black text-white">No se encontraron empleados</h3>
-          <p className="text-slate-400 text-sm max-w-md mx-auto mt-1 mb-6">
-            No hay empleados que coincidan con el filtro seleccionado o aún no has creado cuentas adicionales.
-          </p>
-          <button
-            type="button"
-            onClick={handleAbrirModalCrear}
-            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-sm shadow-md transition-all inline-flex items-center gap-2"
-          >
-            <span>➕</span>
-            <span>Registrar empleado</span>
-          </button>
-        </div>
+        <p className={`${panel} py-12 px-4 text-center text-nombre font-bold`}>No hay empleados con ese filtro.</p>
       ) : (
-        <div className="bg-slate-800/60 border border-slate-700/80 rounded-2xl overflow-hidden shadow-xl">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-200">
-              <thead className="bg-slate-900/60 text-xs uppercase tracking-wider text-slate-400 font-bold border-b border-slate-700">
-                <tr>
-                  <th scope="col" className="px-5 py-3.5">Empleado</th>
-                  <th scope="col" className="px-5 py-3.5">Rol de Sistema</th>
-                  <th scope="col" className="px-5 py-3.5">Último Ingreso</th>
-                  <th scope="col" className="px-5 py-3.5 text-center">Estado</th>
-                  <th scope="col" className="px-5 py-3.5 text-right">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-700/50">
-                {empleadosFiltrados.map((emp) => {
-                  const empRole = (emp.role || 'mesero').toLowerCase()
-                  const estaActivo = emp.activo !== false
-                  const esUsuarioActual = emp.id === user?.id
-                  const procesandoEste = procesandoToggleId === emp.id
+        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {empleadosFiltrados.map((emp) => {
+            const empRole = (emp.role || 'mesero').toLowerCase()
+            const estaActivo = emp.activo !== false
+            const esUsuarioActual = emp.id === user?.id
+            const procesandoEste = procesandoToggleId === emp.id
 
-                  const badgeStyles =
-                    empRole === 'admin'
-                      ? 'bg-purple-950 text-purple-300 border-purple-700/50'
-                      : empRole === 'cajero'
-                        ? 'bg-amber-950 text-amber-300 border-amber-700/50'
-                        : 'bg-sky-950 text-sky-300 border-sky-700/50'
+            return (
+              <li key={emp.id} className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 ${estaActivo ? 'border-slate-300 bg-white' : 'border-slate-500 bg-slate-200'}`}>
+                <div className="flex flex-col items-start gap-2">
+                  <p className="break-words text-nombre font-extrabold">
+                    {emp.nombre || 'Sin nombre'}
+                    {esUsuarioActual && ' (tú)'}
+                  </p>
+                  <p className="break-all text-cuerpo">{emp.email}</p>
+                  <p className="flex flex-wrap gap-2 text-min font-bold">
+                    <span className="rounded-lg bg-slate-800 px-2 py-0.5 text-white">{CARGOS[empRole] ?? 'Mesero'}</span>
+                    {estaActivo ? (
+                      <span className="rounded-lg bg-emerald-200 px-2 py-0.5 text-emerald-950">✓ Activo</span>
+                    ) : (
+                      <span className="rounded-lg bg-red-800 px-2 py-0.5 text-white">✕ De baja</span>
+                    )}
+                  </p>
+                  <p className="text-min">Último ingreso: {formatFechaCorta(emp.last_sign_in_at)}</p>
+                </div>
 
-                  return (
-                    <tr
-                      key={emp.id}
-                      className={`hover:bg-slate-700/30 transition-colors ${
-                        !estaActivo ? 'opacity-60 bg-slate-950/30' : ''
-                      }`}
-                    >
-                      <td className="px-5 py-4">
-                        <div className="flex items-center gap-3">
-                          <span className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center text-xs font-black text-slate-200 shrink-0">
-                            {(emp.nombre || emp.email || 'U')[0].toUpperCase()}
-                          </span>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-white">
-                                {emp.nombre || 'Sin nombre'}
-                              </span>
-                              {esUsuarioActual && (
-                                <span className="px-1.5 py-0.5 rounded bg-blue-600/20 border border-blue-500/40 text-blue-300 text-[10px] font-black uppercase">
-                                  Tú
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-slate-400 font-mono text-xs block">
-                              {emp.email}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-
-                      <td className="px-5 py-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider border ${badgeStyles}`}
-                        >
-                          {empRole === 'admin'
-                            ? '👑 Administrador'
-                            : empRole === 'cajero'
-                              ? '💰 Cajero'
-                              : '🍽️ Mesero'}
-                        </span>
-                      </td>
-
-                      <td className="px-5 py-4 text-xs text-slate-400 whitespace-nowrap">
-                        {formatFechaCorta(emp.last_sign_in_at)}
-                      </td>
-
-                      <td className="px-5 py-4 text-center whitespace-nowrap">
-                        {estaActivo ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                            Activo
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-950/80 text-rose-300 border border-rose-800/50">
-                            <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
-                            Bloqueado / Baja
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="px-5 py-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5 flex-wrap justify-end">
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirModalEditar(emp)}
-                            title="Editar nombre o rol"
-                            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-bold transition-all cursor-pointer"
-                          >
-                            ✏️ Rol / Datos
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirModalPassword(emp)}
-                            title="Restablecer contraseña"
-                            className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-amber-300 border border-slate-700 text-xs font-bold transition-all cursor-pointer"
-                          >
-                            🔑 Contraseña
-                          </button>
-
-                          {!esUsuarioActual && (
-                            <button
-                              type="button"
-                              disabled={procesandoEste}
-                              onClick={() => void handleToggleActivoEmpleado(emp)}
-                              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer disabled:opacity-50 ${
-                                estaActivo
-                                  ? 'bg-slate-900 hover:bg-rose-950/80 text-slate-300 hover:text-rose-300 border-slate-700 hover:border-rose-700/60'
-                                  : 'bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border-emerald-700/60'
-                              }`}
-                            >
-                              {procesandoEste
-                                ? '...'
-                                : estaActivo
-                                  ? '🚫 Dar de baja'
-                                  : '✅ Reactivar'}
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                <div className="flex flex-col gap-4">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => handleAbrirModalEditar(emp)} className={botonSecundario}>
+                      Editar
+                    </button>
+                    <button type="button" onClick={() => handleAbrirModalPassword(emp)} className={botonSecundario}>
+                      Contraseña
+                    </button>
+                  </div>
+                  {!esUsuarioActual && (
+                    <button type="button" disabled={procesandoEste} onClick={() => setPorConfirmar(emp)} className={estaActivo ? botonPeligro : botonSecundario}>
+                      {procesandoEste ? 'Guardando...' : estaActivo ? '✕ Dar de baja' : 'Reactivar'}
+                    </button>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 1: CREAR NUEVO EMPLEADO */}
-      {/* ========================================================================= */}
+      {porConfirmar && (
+        <Dialogo
+          peligro={porConfirmar.activo !== false}
+          titulo={porConfirmar.activo !== false ? '¿Dar de baja?' : '¿Reactivar?'}
+          onCerrar={() => setPorConfirmar(null)}
+          pie={
+            <>
+              <button type="button" onClick={() => setPorConfirmar(null)} className={botonSecundario}>
+                No, volver
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const emp = porConfirmar
+                  setPorConfirmar(null)
+                  void handleToggleActivoEmpleado(emp)
+                }}
+                className={porConfirmar.activo !== false ? botonPeligroLleno : botonPrincipal}
+              >
+                {porConfirmar.activo !== false ? 'Sí, dar de baja' : 'Sí, reactivar'}
+              </button>
+            </>
+          }
+        >
+          <p className="break-words text-nombre font-bold">{porConfirmar.nombre || porConfirmar.email}</p>
+          <p className="text-cuerpo">{porConfirmar.activo !== false ? 'No podrá entrar al sistema y se le cierra la sesión.' : 'Podrá volver a entrar al sistema.'}</p>
+        </Dialogo>
+      )}
+
       {modalCrearOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-6 shadow-2xl relative text-left">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-700">
-              <h3 className="text-lg font-black text-white flex items-center gap-2">
-                <span>➕</span>
-                <span>Registrar Nuevo Empleado</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => !guardandoCrear && setModalCrearOpen(false)}
-                disabled={guardandoCrear}
-                className="text-slate-400 hover:text-white text-xl leading-none font-bold p-1"
-              >
-                ✕
+        <Dialogo
+          titulo="Nuevo empleado"
+          bloqueado={guardandoCrear}
+          onCerrar={() => setModalCrearOpen(false)}
+          pie={
+            <>
+              {modalCrearError && <p role="alert" className={avisoError}>{modalCrearError}</p>}
+              <button type="submit" form="form-crear-empleado" disabled={guardandoCrear} className={botonPrincipal}>
+                {guardandoCrear ? 'Guardando...' : 'Crear empleado'}
               </button>
-            </div>
-
-            {modalCrearError && (
-              <div className="mt-4 p-3 rounded-xl bg-red-950/80 border border-red-600/60 text-red-200 text-xs font-semibold flex items-center gap-2">
-                <span>⚠️</span>
-                <span>{modalCrearError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleGuardarNuevoEmpleado} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Nombre Completo *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej. Carlos Mendoza"
-                  value={nombre}
-                  onChange={(e) => setNombre(e.target.value)}
-                  disabled={guardandoCrear}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Correo Electrónico *
-                </label>
-                <input
-                  type="email"
-                  required
-                  placeholder="carlos@restaurante.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={guardandoCrear}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Contraseña (mínimo 6 caracteres) *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={guardandoCrear}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Rol del Empleado *
-                </label>
-                <select
-                  value={empleadoRole}
-                  onChange={(e) => setEmpleadoRole(e.target.value as RolEmpleado)}
-                  disabled={guardandoCrear}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-medium text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                >
-                  <option value="mesero">Mesero (Toma de pedidos y comandas)</option>
-                  <option value="cajero">Cajero (Cobro de mesas, venta rápida y caja)</option>
-                  <option value="admin">Administrador (Acceso total, inventario y personal)</option>
-                </select>
-              </div>
-
-              <div className="flex gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalCrearOpen(false)}
-                  disabled={guardandoCrear}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoCrear}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg"
-                >
-                  {guardandoCrear ? 'Guardando...' : 'Guardar Empleado'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <form id="form-crear-empleado" onSubmit={handleGuardarNuevoEmpleado} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Nombre
+              <input type="text" required value={nombre} onChange={(e) => setNombre(e.target.value)} disabled={guardandoCrear} className={campo} />
+            </label>
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Correo
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} disabled={guardandoCrear} className={campo} />
+            </label>
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Contraseña (mínimo 6)
+              <input type="password" required minLength={6} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={guardandoCrear} className={campo} />
+            </label>
+            <SelectorCargo valor={empleadoRole} onElegir={setEmpleadoRole} disabled={guardandoCrear} />
+          </form>
+        </Dialogo>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 2: EDITAR NOMBRE Y ROL DE EMPLEADO */}
-      {/* ========================================================================= */}
       {modalEditarOpen && empleadoEditando && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-6 shadow-2xl relative text-left">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-700">
-              <div>
-                <h3 className="text-lg font-black text-white">✏️ Editar Empleado</h3>
-                <p className="text-xs text-slate-400 font-mono">{empleadoEditando.email}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => !guardandoEditar && setModalEditarOpen(false)}
-                disabled={guardandoEditar}
-                className="text-slate-400 hover:text-white text-xl leading-none font-bold p-1"
-              >
-                ✕
+        <Dialogo
+          titulo="Editar empleado"
+          bloqueado={guardandoEditar}
+          onCerrar={() => setModalEditarOpen(false)}
+          pie={
+            <>
+              {modalEditarError && <p role="alert" className={avisoError}>{modalEditarError}</p>}
+              <button type="submit" form="form-editar-empleado" disabled={guardandoEditar} className={botonPrincipal}>
+                {guardandoEditar ? 'Guardando...' : 'Guardar'}
               </button>
-            </div>
-
-            {modalEditarError && (
-              <div className="mt-4 p-3 rounded-xl bg-red-950/80 border border-red-600/60 text-red-200 text-xs font-semibold">
-                ⚠️ {modalEditarError}
-              </div>
-            )}
-
-            <form onSubmit={handleGuardarEdicion} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Nombre Completo *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editNombre}
-                  onChange={(e) => setEditNombre(e.target.value)}
-                  disabled={guardandoEditar}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Rol Asignado *
-                </label>
-                <select
-                  value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as RolEmpleado)}
-                  disabled={guardandoEditar || empleadoEditando.id === user?.id}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white font-medium text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-                >
-                  <option value="mesero">Mesero</option>
-                  <option value="cajero">Cajero</option>
-                  <option value="admin">Administrador</option>
-                </select>
-                {empleadoEditando.id === user?.id && (
-                  <span className="text-[11px] text-amber-300 mt-1 block">
-                    Por seguridad no puedes degradar tu propio rol de administrador.
-                  </span>
-                )}
-              </div>
-
-              <div className="flex gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalEditarOpen(false)}
-                  disabled={guardandoEditar}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoEditar}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm shadow-lg"
-                >
-                  {guardandoEditar ? 'Actualizando...' : 'Guardar Cambios'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="break-all text-cuerpo">{empleadoEditando.email}</p>
+          <form id="form-editar-empleado" onSubmit={handleGuardarEdicion} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Nombre
+              <input type="text" required value={editNombre} onChange={(e) => setEditNombre(e.target.value)} disabled={guardandoEditar} className={campo} />
+            </label>
+            <SelectorCargo valor={editRole} onElegir={setEditRole} disabled={guardandoEditar || empleadoEditando.id === user?.id} />
+            {empleadoEditando.id === user?.id && <p className={avisoAtencion}>No puedes quitarte el cargo de administrador.</p>}
+          </form>
+        </Dialogo>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 3: RESTABLECER CONTRASEÑA */}
-      {/* ========================================================================= */}
       {modalPasswordOpen && empleadoPassword && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in">
-          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-3xl p-6 shadow-2xl relative text-left">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-700">
-              <div>
-                <h3 className="text-lg font-black text-white">🔑 Restablecer Contraseña</h3>
-                <p className="text-xs text-slate-400">
-                  {empleadoPassword.nombre || empleadoPassword.email}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => !guardandoPassword && setModalPasswordOpen(false)}
-                disabled={guardandoPassword}
-                className="text-slate-400 hover:text-white text-xl leading-none font-bold p-1"
-              >
-                ✕
+        <Dialogo
+          titulo="Cambiar contraseña"
+          bloqueado={guardandoPassword}
+          onCerrar={() => setModalPasswordOpen(false)}
+          pie={
+            <>
+              {modalPasswordError && <p role="alert" className={avisoError}>{modalPasswordError}</p>}
+              <button type="submit" form="form-clave-empleado" disabled={guardandoPassword} className={botonPrincipal}>
+                {guardandoPassword ? 'Guardando...' : 'Cambiar contraseña'}
               </button>
-            </div>
-
-            {modalPasswordError && (
-              <div className="mt-4 p-3 rounded-xl bg-red-950/80 border border-red-600/60 text-red-200 text-xs font-semibold">
-                ⚠️ {modalPasswordError}
-              </div>
-            )}
-
-            <form onSubmit={handleGuardarPassword} className="mt-4 space-y-4">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Nueva Contraseña (mínimo 6 caracteres) *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="••••••••"
-                  value={nuevaPassword}
-                  onChange={(e) => setNuevaPassword(e.target.value)}
-                  disabled={guardandoPassword}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-                  Confirmar Nueva Contraseña *
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="••••••••"
-                  value={confirmarPassword}
-                  onChange={(e) => setConfirmarPassword(e.target.value)}
-                  disabled={guardandoPassword}
-                  className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              <div className="flex gap-3 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalPasswordOpen(false)}
-                  disabled={guardandoPassword}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-sm"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoPassword}
-                  className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-extrabold text-sm shadow-lg"
-                >
-                  {guardandoPassword ? 'Guardando...' : 'Cambiar Contraseña'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="break-words text-nombre font-bold">{empleadoPassword.nombre || empleadoPassword.email}</p>
+          <form id="form-clave-empleado" onSubmit={handleGuardarPassword} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Contraseña nueva (mínimo 6)
+              <input type="password" required minLength={6} autoComplete="new-password" value={nuevaPassword} onChange={(e) => setNuevaPassword(e.target.value)} disabled={guardandoPassword} className={campo} />
+            </label>
+            <label className="flex flex-col gap-1 text-cuerpo font-bold">
+              Repite la contraseña
+              <input type="password" required minLength={6} autoComplete="new-password" value={confirmarPassword} onChange={(e) => setConfirmarPassword(e.target.value)} disabled={guardandoPassword} className={campo} />
+            </label>
+          </form>
+        </Dialogo>
       )}
     </div>
   )
 }
+
+const SelectorCargo: React.FC<{ valor: RolEmpleado; onElegir: (rol: RolEmpleado) => void; disabled: boolean }> = ({ valor, onElegir, disabled }) => (
+  <fieldset className="flex flex-col gap-2">
+    <legend className="mb-2 text-cuerpo font-bold">Cargo</legend>
+    {(
+      [
+        ['mesero', 'toma pedidos'],
+        ['cajero', 'cobra y maneja la caja'],
+        ['admin', 've y cambia todo'],
+      ] as const
+    ).map(([rol, hace]) => (
+      <button key={rol} type="button" aria-pressed={valor === rol} disabled={disabled} onClick={() => onElegir(rol)} className={`${botonOpcion(valor === rol)} !justify-start !text-left disabled:opacity-100 ${disabled && valor !== rol ? '!border-slate-200 !bg-slate-200 !text-slate-700' : ''}`}>
+        <span>
+          {valor === rol ? '✓ ' : ''}
+          {CARGOS[rol]}
+          <span className="font-normal">: {hace}</span>
+        </span>
+      </button>
+    ))}
+  </fieldset>
+)
 
 export default Personal

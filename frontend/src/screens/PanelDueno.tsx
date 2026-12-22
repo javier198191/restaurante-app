@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { mensajeDeError } from '../lib/errors'
 import { formatCantidad, formatCOP } from '../lib/formato'
 import { supabase } from '../lib/supabase'
+import { avisoError, botonOpcion, botonSecundario, dinero, iconoMetodo, panel, type MetodoPagoUI } from '../lib/estilos'
 
 interface DatosPanel {
   ventas: number
@@ -24,7 +25,10 @@ const PERIODOS = [
 type Periodo = (typeof PERIODOS)[number]
 
 const METODOS: Record<string, string> = { efectivo: 'Efectivo', nequi: 'Nequi', datafono: 'Datáfono' }
-const COLOR_DATOS = '#3987e5'
+/** Un solo azul para las barras (una sola serie): 6:1 sobre blanco */
+const COLOR_DATOS = '#1c5cab'
+/** Las barras de cada medio de pago usan su mismo color; siempre van con nombre e ícono */
+const COLOR_METODO: Record<string, string> = { efectivo: '#008300', nequi: '#7e22ce', datafono: '#0284c7' }
 
 /** Fecha en Colombia, N días atrás, como AAAA-MM-DD */
 const fechaAtras = (dias: number): string => {
@@ -96,35 +100,37 @@ export const PanelDueno: React.FC = () => {
     : []
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-5 flex flex-col gap-5 text-left">
+    <div className="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-4 text-left text-slate-900">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-2xl font-black text-white">Panel del negocio</h1>
-        <div className="flex items-center gap-2 flex-wrap">
+        <h1 className="text-titulo font-extrabold">Panel</h1>
+        <button type="button" onClick={() => { setCargando(true); setVersion((v) => v + 1) }} disabled={cargando} className={`${botonSecundario} md:order-last`}>
+          {cargando ? 'Actualizando...' : 'Actualizar'}
+        </button>
+        <div className="grid w-full grid-cols-4 gap-2 md:ml-auto md:w-auto">
           {PERIODOS.map((p) => (
-            <button key={p.id} type="button" aria-pressed={p.id === periodo.id} onClick={() => elegir(p)} className={`min-h-[44px] px-4 rounded-xl text-sm font-bold border ${p.id === periodo.id ? 'bg-blue-600 border-blue-400 text-white' : 'bg-slate-800 border-slate-700 text-slate-200'}`}>
+            <button key={p.id} type="button" aria-pressed={p.id === periodo.id} onClick={() => elegir(p)} className={`${botonOpcion(p.id === periodo.id)} !px-1`}>
               {p.texto}
             </button>
           ))}
-          <button type="button" aria-label="Actualizar" onClick={() => { setCargando(true); setVersion((v) => v + 1) }} className="w-11 h-11 rounded-xl bg-slate-800 border border-slate-700">🔄</button>
         </div>
       </div>
 
-      {error && <p role="alert" className="p-4 rounded-2xl bg-rose-950 border border-rose-600 text-rose-200 text-sm font-semibold">{error}</p>}
-      {cargando && !datos && <p className="py-16 text-center text-slate-300">Cargando estadísticas...</p>}
+      {error && <p role="alert" className={avisoError}>{error}</p>}
+      {cargando && !datos && <p className="py-16 text-center text-nombre font-bold">Cargando las ventas...</p>}
 
       {datos && (
-        <div className={`flex flex-col gap-5 ${cargando ? 'opacity-60' : ''}`}>
+        <div aria-busy={cargando} className="flex flex-col gap-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="col-span-2 lg:col-span-1 p-4 rounded-2xl bg-slate-800 border border-slate-700">
-              <p className="text-sm text-slate-300">Ventas</p>
-              <p className="text-3xl font-black text-white">{formatCOP(datos.ventas)}</p>
-              <p className="text-xs text-slate-300 mt-1">
+            <div className="col-span-2 lg:col-span-1 rounded-2xl border-2 border-emerald-800 bg-white p-4">
+              <p className="text-cuerpo font-bold">Ventas</p>
+              <p className={`text-total font-extrabold ${dinero}`}>{formatCOP(datos.ventas)}</p>
+              <p className="mt-1 text-min">
                 {cambio === null ? (
                   'Sin ventas anteriores para comparar'
                 ) : (
                   <>
-                    <strong className={cambio >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
-                      {cambio >= 0 ? '▲' : '▼'} {Math.abs(cambio).toLocaleString('es-CO', { maximumFractionDigits: 0 })}%
+                    <strong className={`inline-block rounded-lg px-2 py-0.5 text-cuerpo ${cambio >= 0 ? 'bg-emerald-100 text-emerald-950' : 'bg-amber-200 text-slate-900'}`}>
+                      {cambio >= 0 ? '▲ Subió' : '▼ Bajó'} {Math.abs(cambio).toLocaleString('es-CO', { maximumFractionDigits: 0 })}%
                     </strong>{' '}
                     frente {periodo.compara}{periodo.atras === 0 ? ', a esta misma hora' : ''}
                   </>
@@ -137,34 +143,39 @@ export const PanelDueno: React.FC = () => {
           </div>
 
           {datos.ventas === 0 ? (
-            <p className="py-12 text-center text-slate-300 rounded-2xl bg-slate-800 border border-slate-700">No hay ventas en este periodo.</p>
+            <p className={`${panel} py-12 text-center text-nombre font-bold`}>No hay ventas en este periodo.</p>
           ) : (
             <>
-              <div className="grid gap-5 lg:grid-cols-2">
+              <div className="grid gap-4 lg:grid-cols-2">
                 {periodo.dias > 1 && (
                   <Barras titulo="Ventas por día" datos={datos.por_dia.map((d) => ({ etiqueta: fechaCorta(d.dia), valor: d.total }))} />
                 )}
-                <Barras titulo="Horas con más ventas" detalle="Según la hora en que se cobró" datos={horasSeguidas.map((h) => ({ etiqueta: horaTexto(h.hora), valor: h.total }))} />
-                <section className="p-4 rounded-2xl bg-slate-800 border border-slate-700">
-                  <h2 className="font-bold text-white mb-3">Cómo pagaron</h2>
-                  <ul className="flex flex-col gap-3">
+                <Barras titulo="Horas con más ventas" detalle="Según la hora del cobro" datos={horasSeguidas.map((h) => ({ etiqueta: horaTexto(h.hora), valor: h.total }))} />
+                <section className={`${panel} p-4`}>
+                  <h2 className="mb-3 text-nombre font-extrabold">Cómo pagaron</h2>
+                  <ul className="flex flex-col gap-4">
                     {datos.por_metodo.map((m) => (
-                      <li key={m.metodo} className="text-sm text-slate-200">
-                        <span className="flex justify-between">
-                          <span>{METODOS[m.metodo] ?? m.metodo}</span>
-                          <span className="tabular-nums">{formatCOP(m.total)} · {Math.round((m.total / datos.ventas) * 100)}%</span>
+                      <li key={m.metodo} className="text-cuerpo">
+                        <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                          <span className="font-bold">
+                            {m.metodo in METODOS && <span aria-hidden="true">{iconoMetodo(m.metodo as MetodoPagoUI)} </span>}
+                            {METODOS[m.metodo] ?? m.metodo}
+                          </span>
+                          <span className="tabular-nums">
+                            <strong className={dinero}>{formatCOP(m.total)}</strong> · {Math.round((m.total / datos.ventas) * 100)}%
+                          </span>
                         </span>
-                        <Franja parte={m.total / datos.ventas} />
+                        <Franja parte={m.total / datos.ventas} color={COLOR_METODO[m.metodo]} />
                       </li>
                     ))}
                   </ul>
                 </section>
               </div>
 
-              <section className="p-4 rounded-2xl bg-slate-800 border border-slate-700">
+              <section className={`${panel} p-4`}>
                 <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-                  <h2 className="font-bold text-white">Platos</h2>
-                  <div className="flex gap-2 flex-wrap">
+                  <h2 className="text-nombre font-extrabold">Platos</h2>
+                  <div className="grid w-full gap-2 sm:w-auto sm:grid-cols-3">
                     {(
                       [
                         ['cantidad', 'Más vendidos'],
@@ -172,45 +183,47 @@ export const PanelDueno: React.FC = () => {
                         ['ganancia', 'Más ganancia'],
                       ] as const
                     ).map(([campo, texto]) => (
-                      <button key={campo} type="button" aria-pressed={orden === campo} onClick={() => setOrden(campo)} className={`min-h-[40px] px-3 rounded-xl text-xs font-bold border ${orden === campo ? 'bg-blue-600 border-blue-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-200'}`}>
+                      <button key={campo} type="button" aria-pressed={orden === campo} onClick={() => setOrden(campo)} className={botonOpcion(orden === campo)}>
                         {texto}
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-slate-200 tabular-nums">
-                    <thead className="text-xs text-slate-400">
-                      <tr>
-                        <th className="text-left py-2 font-semibold">Plato</th>
-                        <th className="text-right font-semibold pl-3">Cant.</th>
-                        <th className="text-right font-semibold pl-3">Vendido</th>
-                        <th className="text-right font-semibold pl-3">Ganancia</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(verTodos ? platos : platos.slice(0, 10)).map((p) => (
-                        <tr key={p.id} className="border-t border-slate-700">
-                          <td className="py-2 min-w-[130px]">
-                            {p.nombre}
-                            <Franja parte={Math.max(0, p[orden] ?? 0) / maximo} />
-                          </td>
-                          <td className="text-right pl-3">{formatCantidad(p.cantidad)}</td>
-                          <td className="text-right pl-3">{formatCOP(p.total)}</td>
-                          <td className="text-right pl-3">{p.ganancia === null ? <span className="text-slate-400">Sin receta</span> : formatCOP(p.ganancia)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+
+                <div aria-hidden="true" className={`hidden md:grid ${COLUMNAS_PLATOS} border-b border-slate-500 pb-2 text-min font-bold`}>
+                  <span>Plato</span>
+                  <span className="text-right">Cantidad</span>
+                  <span className="text-right">Vendido</span>
+                  <span className="text-right">Ganancia</span>
                 </div>
+                <ol className="divide-y divide-slate-300 tabular-nums">
+                  {(verTodos ? platos : platos.slice(0, 10)).map((p) => (
+                    <li key={p.id} className={`grid grid-cols-3 gap-x-2 gap-y-1 py-3 md:items-center ${COLUMNAS_PLATOS}`}>
+                      <div className="col-span-3 md:col-span-1 min-w-0">
+                        <p className="break-words text-nombre font-bold">{p.nombre}</p>
+                        <Franja parte={Math.max(0, p[orden] ?? 0) / maximo} />
+                      </div>
+                      <p className="text-cuerpo font-bold md:text-right">
+                        <span className="block text-min font-normal md:sr-only">Cantidad</span>
+                        {formatCantidad(p.cantidad)}
+                      </p>
+                      <p className="text-cuerpo font-bold md:text-right">
+                        <span className="block text-min font-normal md:sr-only">Vendido</span>
+                        <span className={dinero}>{formatCOP(p.total)}</span>
+                      </p>
+                      <p className="text-cuerpo font-bold md:text-right">
+                        <span className="block text-min font-normal md:sr-only">Ganancia</span>
+                        {p.ganancia === null ? <span className="font-normal">Sin receta</span> : <span className={p.ganancia < 0 ? 'text-red-800' : dinero}>{formatCOP(p.ganancia)}</span>}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
                 {platos.length > 10 && (
-                  <button type="button" onClick={() => setVerTodos(!verTodos)} className="mt-3 min-h-[40px] text-sm font-bold text-blue-300">
+                  <button type="button" onClick={() => setVerTodos(!verTodos)} className={`${botonSecundario} mt-3 w-full`}>
                     {verTodos ? 'Ver solo 10' : `Ver los ${platos.length} platos`}
                   </button>
                 )}
-                <p className="text-xs text-slate-400 mt-3">
-                  Ganancia = vendido menos el costo actual de los insumos de la receta. No descuenta sueldos, arriendo ni servicios.
-                </p>
+                <p className="mt-3 text-min">Ganancia: lo vendido menos el costo de los insumos. No descuenta sueldos, arriendo ni servicios.</p>
               </section>
             </>
           )}
@@ -220,17 +233,19 @@ export const PanelDueno: React.FC = () => {
   )
 }
 
+const COLUMNAS_PLATOS = 'md:grid-cols-[minmax(0,1fr)_90px_130px_130px] md:gap-x-4'
+
 const Tarjeta: React.FC<{ titulo: string; valor: string; detalle?: string }> = ({ titulo, valor, detalle }) => (
-  <div className="p-4 rounded-2xl bg-slate-800 border border-slate-700">
-    <p className="text-sm text-slate-300">{titulo}</p>
-    <p className="text-xl sm:text-2xl font-black text-white">{valor}</p>
-    {detalle && <p className="text-xs text-slate-400 mt-1">{detalle}</p>}
+  <div className={`${panel} min-w-0 p-4`}>
+    <p className="text-cuerpo font-bold">{titulo}</p>
+    <p className="break-words text-nombre sm:text-titulo font-extrabold">{valor}</p>
+    {detalle && <p className="mt-1 text-min">{detalle}</p>}
   </div>
 )
 
-const Franja: React.FC<{ parte: number }> = ({ parte }) => (
-  <span aria-hidden="true" className="block h-1.5 mt-1">
-    <span className="block h-full rounded-r" style={{ width: `${Math.min(100, parte * 100)}%`, backgroundColor: COLOR_DATOS }} />
+const Franja: React.FC<{ parte: number; color?: string }> = ({ parte, color = COLOR_DATOS }) => (
+  <span aria-hidden="true" className="mt-1 block h-2 rounded bg-slate-200">
+    <span className="block h-full rounded" style={{ width: `${Math.min(100, parte * 100)}%`, backgroundColor: color }} />
   </span>
 )
 
@@ -238,43 +253,57 @@ const Barras: React.FC<{ titulo: string; detalle?: string; datos: Array<{ etique
   const [activa, setActiva] = useState<number | null>(null)
   const max = Math.max(1, ...datos.map((d) => d.valor))
   const mejor = datos.findIndex((d) => d.valor === max)
-  const mostrada = datos[activa ?? mejor]
+  const elegida = activa ?? mejor
+  const mostrada = datos[elegida]
+  // Con muchos días las barras quedan muy delgadas para el dedo: se recorren con dos botones
+  const mover = (paso: number) => setActiva(Math.min(datos.length - 1, Math.max(0, Math.max(0, elegida) + paso)))
 
   return (
-    <section className="p-4 rounded-2xl bg-slate-800 border border-slate-700 min-w-0">
-      <h2 className="font-bold text-white">{titulo}</h2>
-      {detalle && <p className="text-xs text-slate-400">{detalle}</p>}
-      <p className="text-sm text-slate-200 mt-2 min-h-[20px]" aria-live="polite">
-        {mostrada && (
-          <>
-            {activa === null ? 'Mejor: ' : ''}
-            {mostrada.etiqueta}, <strong>{formatCOP(mostrada.valor)}</strong>
-          </>
-        )}
-      </p>
-      <div className="flex items-end gap-0.5 h-40 mt-2 border-b border-slate-600" onMouseLeave={() => setActiva(null)}>
+    <section className={`${panel} min-w-0 p-4`}>
+      <h2 className="text-nombre font-extrabold">{titulo}</h2>
+      {detalle && <p className="text-min">{detalle}</p>}
+      <div className="mt-2 flex items-center gap-2">
+        <button type="button" aria-label="Barra anterior" onClick={() => mover(-1)} disabled={elegida <= 0} className={`${botonSecundario} !w-12 shrink-0 !px-0`}>
+          ◀
+        </button>
+        <p className="flex-1 text-center text-cuerpo" aria-live="polite">
+          {mostrada && (
+            <>
+              <span className="block font-bold">
+                {activa === null ? 'Mejor: ' : ''}
+                {mostrada.etiqueta}
+              </span>
+              <strong className={`text-nombre ${dinero}`}>{formatCOP(mostrada.valor)}</strong>
+            </>
+          )}
+        </p>
+        <button type="button" aria-label="Barra siguiente" onClick={() => mover(1)} disabled={elegida >= datos.length - 1} className={`${botonSecundario} !w-12 shrink-0 !px-0`}>
+          ▶
+        </button>
+      </div>
+      <div className="mt-3 flex h-40 items-end gap-0.5 border-b-2 border-slate-500">
         {datos.map((d, i) => (
-          <button
-            key={d.etiqueta}
-            type="button"
-            aria-label={`${d.etiqueta}: ${formatCOP(d.valor)}`}
-            onMouseEnter={() => setActiva(i)}
-            onFocus={() => setActiva(i)}
-            onBlur={() => setActiva(null)}
-            onClick={() => setActiva(i)}
-            className="flex-1 min-w-0 h-full flex items-end justify-center"
-          >
+          <div key={d.etiqueta} onClick={() => setActiva(i)} onMouseEnter={() => setActiva(i)} className="flex h-full min-w-0 flex-1 cursor-pointer items-end justify-center">
             <span
-              className="w-full max-w-[32px] rounded-t"
-              style={{ height: `${(d.valor / max) * 100}%`, backgroundColor: COLOR_DATOS, opacity: activa === null || activa === i ? 1 : 0.5 }}
+              aria-hidden="true"
+              className={`w-full max-w-[32px] rounded-t ${elegida === i ? 'ring-2 ring-slate-900' : ''}`}
+              style={{ height: `${(d.valor / max) * 100}%`, backgroundColor: elegida === i ? '#0d366b' : COLOR_DATOS }}
             />
-          </button>
+          </div>
         ))}
       </div>
-      <div className="flex justify-between text-xs text-slate-400 mt-1">
+      <div className="mt-1 flex justify-between gap-2 text-min">
         <span>{datos[0]?.etiqueta}</span>
         {datos.length > 1 && <span>{datos[datos.length - 1].etiqueta}</span>}
       </div>
+      {/* La misma información en texto para quien usa lector de pantalla */}
+      <ul className="sr-only">
+        {datos.map((d) => (
+          <li key={d.etiqueta}>
+            {d.etiqueta}: {formatCOP(d.valor)}
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

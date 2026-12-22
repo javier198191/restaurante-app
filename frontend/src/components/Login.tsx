@@ -1,6 +1,15 @@
 import React, { useState, type FormEvent } from 'react'
 import { supabase } from '../lib/supabase'
 import { useMarca } from '../lib/marca'
+import { avisoError, botonPrincipal, campo, panel } from '../lib/estilos'
+
+/** Supabase responde en inglés: se le dice a la persona qué pasó y qué hacer */
+const errorEnEspanol = (mensaje: string) => {
+  if (/invalid login credentials/i.test(mensaje)) return 'El correo o la contraseña no son correctos. Revísalos.'
+  if (/banned/i.test(mensaje)) return 'Esta cuenta está bloqueada. Habla con el administrador.'
+  if (/failed to fetch|networkerror|load failed/i.test(mensaje)) return 'No hay internet. Revisa la señal e intenta de nuevo.'
+  return mensaje
+}
 
 export const Login: React.FC = () => {
   const marca = useMarca()
@@ -32,160 +41,50 @@ export const Login: React.FC = () => {
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        minHeight: '80vh',
-        padding: '20px',
-        fontFamily: 'sans-serif',
-      }}
-    >
-      <div
-        style={{
-          width: '100%',
-          maxWidth: '400px',
-          backgroundColor: '#1e293b',
-          border: '1px solid #334155',
-          borderRadius: '12px',
-          padding: '32px 24px',
-          boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.5)',
-          color: '#f8fafc',
-        }}
-      >
-        {marca.logo && (
-          <img src={marca.logo} alt="" className="block h-20 max-w-full object-contain mx-auto mb-3" />
-        )}
-        <h2
-          style={{
-            margin: '0 0 8px 0',
-            fontSize: '24px',
-            textAlign: 'center',
-            color: '#ffffff',
-          }}
-        >
-          {marca.nombre}
-        </h2>
-        <p
-          style={{
-            margin: '0 0 24px 0',
-            fontSize: '14px',
-            textAlign: 'center',
-            color: '#94a3b8',
-          }}
-        >
-          Inicia sesión para continuar
-        </p>
+    <div className="flex min-h-screen items-center justify-center bg-slate-100 p-4 text-slate-900">
+      <div className={`${panel} flex w-full max-w-md flex-col gap-4 p-5 sm:p-6`}>
+        <div className="flex flex-col items-center gap-2">
+          {marca.logo && <img src={marca.logo} alt="" className="h-20 max-w-full object-contain" />}
+          <h1 className="text-center text-titulo font-extrabold break-words">{marca.nombre}</h1>
+        </div>
 
         {errorMessage && (
-          <div
-            role="alert"
-            style={{
-              backgroundColor: '#451a1a',
-              border: '1px solid #ef4444',
-              borderRadius: '6px',
-              padding: '12px',
-              marginBottom: '20px',
-              color: '#fca5a5',
-              fontSize: '14px',
-              lineHeight: '1.4',
-            }}
-          >
-            <strong>Error: </strong> {errorMessage}
-          </div>
+          <p role="alert" className={avisoError}>
+            ⚠ {errorEnEspanol(errorMessage)}
+          </p>
         )}
 
-        <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '18px' }}>
-            <label
-              htmlFor="email"
-              style={{
-                display: 'block',
-                marginBottom: '6px',
-                fontSize: '14px',
-                fontWeight: 'bold',
-                color: '#cbd5e1',
-              }}
-            >
-              Correo Electrónico
-            </label>
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <label htmlFor="email" className="flex flex-col gap-1 text-cuerpo font-bold">
+            Correo
             <input
               id="email"
               name="email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="mesero@restaurante.com"
               required
               autoComplete="email"
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                padding: '10px 12px',
-                borderRadius: '6px',
-                backgroundColor: '#0f172a',
-                border: '1px solid #334155',
-                color: '#ffffff',
-                fontSize: '14px',
-                outline: 'none',
-              }}
+              className={`${campo} !min-h-[56px]`}
             />
-          </div>
+          </label>
 
-          <div style={{ marginBottom: '24px' }}>
-            <label
-              htmlFor="password"
-              style={{
-                display: 'block',
-                marginBottom: '6px',
-                fontSize: '14px',
-                fontWeight: 'bold',
-                color: '#cbd5e1',
-              }}
-            >
-              Contraseña
-            </label>
+          <label htmlFor="password" className="flex flex-col gap-1 text-cuerpo font-bold">
+            Contraseña
             <input
               id="password"
               name="password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
               required
               autoComplete="current-password"
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                padding: '10px 12px',
-                borderRadius: '6px',
-                backgroundColor: '#0f172a',
-                border: '1px solid #334155',
-                color: '#ffffff',
-                fontSize: '14px',
-                outline: 'none',
-              }}
+              className={`${campo} !min-h-[56px]`}
             />
-          </div>
+          </label>
 
-          <button
-            type="submit"
-            disabled={loading}
-            style={{
-              width: '100%',
-              backgroundColor: loading ? '#64748b' : 'rgb(var(--marca-600))',
-              color: 'white',
-              border: 'none',
-              padding: '12px',
-              borderRadius: '6px',
-              cursor: loading ? 'not-allowed' : 'pointer',
-              fontSize: '15px',
-              fontWeight: 'bold',
-              transition: 'background-color 0.2s',
-            }}
-          >
-            {loading ? 'Iniciando sesión...' : 'Iniciar Sesión'}
+          <button type="submit" disabled={loading} className={botonPrincipal}>
+            {loading ? 'Entrando...' : 'Entrar'}
           </button>
         </form>
       </div>

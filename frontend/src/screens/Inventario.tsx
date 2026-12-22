@@ -10,6 +10,11 @@ import { sincronizarOpciones } from '../lib/opciones'
 import { invalidateMenuCache } from '../hooks/useMenu'
 import { traerTodasLasFilas } from '../lib/paginacion'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
+import Dialogo from '../components/ui/Dialogo'
+import {
+  avisoAtencion, avisoError, avisoOk, botonElegido, botonOpcion, botonPeligro, botonPeligroLleno,
+  botonPrincipal, botonSecundario, campo, dinero, marcaNota, marcaParaLlevar, panel,
+} from '../lib/estilos'
 
 // Cliente Supabase flexible para operaciones de inventario
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -47,6 +52,28 @@ type TabType = 'insumos' | 'compras' | 'conteo' | 'carta-recetas' | 'opciones' |
 type TipoMovimiento = 'entrada' | 'merma' | 'ajuste_positivo' | 'ajuste_negativo'
 
 const UNIDADES_DISPONIBLES = ['porcion', 'und', 'g', 'kg', 'ml', 'l']
+const NOMBRES_UNIDAD: Record<string, string> = {
+  porcion: 'Porciones', und: 'Unidades', g: 'Gramos', kg: 'Kilos', ml: 'Mililitros', l: 'Litros',
+}
+const NOMBRES_MOVIMIENTO: Record<TipoMovimiento, string> = {
+  entrada: 'Entrada registrada', merma: 'Merma registrada', ajuste_positivo: 'Ajuste registrado', ajuste_negativo: 'Ajuste registrado',
+}
+
+/** Encendido o apagado, con la palabra al lado para no depender del color. */
+const Interruptor: React.FC<{ activo: boolean; si: string; no: string; onCambiar: () => void }> = ({ activo, si, no, onCambiar }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={activo}
+    onClick={onCambiar}
+    className={`${botonSecundario} self-start ${activo ? '!bg-emerald-50 !border-emerald-800 !text-emerald-900' : '!border-red-800 !text-red-800'}`}
+  >
+    <span aria-hidden="true" className={`relative h-7 w-12 shrink-0 rounded-full ${activo ? 'bg-emerald-800' : 'bg-slate-600'}`}>
+      <span className={`absolute top-1 h-5 w-5 rounded-full bg-white ${activo ? 'left-6' : 'left-1'}`} />
+    </span>
+    {activo ? si : no}
+  </button>
+)
 
 function formatPrice(precio: number): string {
   return new Intl.NumberFormat('es-CO', {
@@ -114,6 +141,8 @@ export const Inventario: React.FC = () => {
   const [formStockInicial, setFormStockInicial] = useState<string>('0')
   const [formActivo, setFormActivo] = useState<boolean>(true)
   const [guardandoInsumo, setGuardandoInsumo] = useState<boolean>(false)
+  // Insumo que se va a inactivar o activar, a la espera de que se confirme
+  const [insumoAConfirmar, setInsumoAConfirmar] = useState<Insumo | null>(null)
 
   // Modal Rápido de Movimiento (+ Entrada / - Merma / Ajuste)
   const [modalMovimientoAbierto, setModalMovimientoAbierto] = useState<boolean>(false)
@@ -467,7 +496,7 @@ export const Inventario: React.FC = () => {
           .eq('id', insumoEditando.id)
 
         if (error) throw error
-        setNotification({ type: 'success', message: `Insumo "${payload.nombre}" actualizado correctamente.` })
+        setNotification({ type: 'success', message: `${payload.nombre}: cambios guardados.` })
       } else {
         const { error } = await db.from('insumos').insert({
           ...payload,
@@ -475,7 +504,7 @@ export const Inventario: React.FC = () => {
         })
 
         if (error) throw error
-        setNotification({ type: 'success', message: `Insumo "${payload.nombre}" creado exitosamente.` })
+        setNotification({ type: 'success', message: `${payload.nombre}: insumo creado.` })
       }
 
       setModalInsumoAbierto(false)
@@ -491,11 +520,6 @@ export const Inventario: React.FC = () => {
 
   const handleToggleActivoInsumo = async (insumo: Insumo) => {
     const nuevoEstado = !insumo.activo
-    const accion = nuevoEstado ? 'reactivar' : 'inactivar'
-    if (!confirm(`¿Estás seguro de que deseas ${accion} el insumo "${insumo.nombre}"?`)) {
-      return
-    }
-
     try {
       // Borrado lógico, NUNCA DELETE
       const { error } = await db
@@ -507,7 +531,7 @@ export const Inventario: React.FC = () => {
 
       setNotification({
         type: 'success',
-        message: `Insumo "${insumo.nombre}" ${nuevoEstado ? 'activado' : 'inactivado'} correctamente.`,
+        message: `${insumo.nombre}: ${nuevoEstado ? 'activado' : 'inactivado'}.`,
       })
       await cargarInsumos()
     } catch (err: unknown) {
@@ -558,7 +582,7 @@ export const Inventario: React.FC = () => {
 
       setNotification({
         type: 'success',
-        message: `✅ Movimiento de ${movTipo} registrado: ${cantNum} ${insumoSeleccionadoMov.unidad} en "${insumoSeleccionadoMov.nombre}".`,
+        message: `${NOMBRES_MOVIMIENTO[movTipo]}: ${formatCantidad(cantNum, insumoSeleccionadoMov.unidad)} de ${insumoSeleccionadoMov.nombre}.`,
       })
 
       setModalMovimientoAbierto(false)
@@ -600,9 +624,7 @@ export const Inventario: React.FC = () => {
 
       setNotification({
         type: 'success',
-        message: `Plato "${prod.nombre}" ahora está ${
-          nuevoEstado ? 'DISPONIBLE' : 'AGOTADO / INACTIVO'
-        }.`,
+        message: `${prod.nombre}: ${nuevoEstado ? 'disponible' : 'agotado'}.`,
       })
     } catch (err: unknown) {
       // Revertir optimismo ante falla
@@ -823,14 +845,14 @@ export const Inventario: React.FC = () => {
         if (error) throw error
         setNotification({
           type: 'success',
-          message: `✅ Envase "${nombre}" actualizado (${formatPrice(payload.precio_adicional)}).`,
+          message: `Envase "${nombre}" actualizado (${formatPrice(payload.precio_adicional)}).`,
         })
       } else {
         const { error } = await db.from('envases').insert(payload)
         if (error) throw error
         setNotification({
           type: 'success',
-          message: `✅ Envase "${nombre}" creado con adicional de ${formatPrice(payload.precio_adicional)}.`,
+          message: `Envase "${nombre}" creado (${formatPrice(payload.precio_adicional)}).`,
         })
       }
 
@@ -868,6 +890,8 @@ export const Inventario: React.FC = () => {
   }
 
   // 6. Guardado Completo del Plato y su Receta
+  const avisarError = (message: string) => setNotification({ type: 'error', message })
+
   const handleGuardarPlato = async (e: React.FormEvent) => {
     e.preventDefault()
     const nombre = formPlatoNombre.trim()
@@ -875,19 +899,20 @@ export const Inventario: React.FC = () => {
     const categoria_id = Number(formPlatoCategoriaId)
 
     if (!nombre) {
-      alert('Error al guardar: El nombre del plato es obligatorio.')
+      avisarError('Escribe el nombre del plato.')
       return
     }
     if (!categoria_id) {
-      alert('Error al guardar: Debes seleccionar una categoría.')
+      avisarError('Elige la categoría.')
       return
     }
     if (isNaN(precio) || precio <= 0) {
-      alert('Error al guardar: Ingresa un precio de venta válido mayor a 0.')
+      avisarError('Escribe un precio mayor a 0.')
       return
     }
 
     setGuardando(true)
+    setNotification(null)
 
     try {
       let productoId: number
@@ -908,7 +933,7 @@ export const Inventario: React.FC = () => {
           .eq('id', platoEditando.id)
 
         if (prodError) {
-          alert('Error al guardar: ' + prodError.message)
+          avisarError('No se pudo guardar: ' + prodError.message)
           return
         }
       } else {
@@ -918,12 +943,12 @@ export const Inventario: React.FC = () => {
           .single()
 
         if (prodError) {
-          alert('Error al guardar: ' + prodError.message)
+          avisarError('No se pudo guardar: ' + prodError.message)
           return
         }
 
         if (!prodData?.id) {
-          alert('Error al guardar: No se pudo obtener el identificador del nuevo plato.')
+          avisarError('No se pudo guardar el plato. Intenta de nuevo.')
           return
         }
         productoId = prodData.id
@@ -936,7 +961,7 @@ export const Inventario: React.FC = () => {
         .eq('producto_id', productoId)
 
       if (delError) {
-        alert('Error al guardar: ' + delError.message)
+        avisarError('No se pudo guardar: ' + delError.message)
         return
       }
 
@@ -962,7 +987,7 @@ export const Inventario: React.FC = () => {
         // Inserta el lote
         const { error: recError } = await (supabase as any).from('receta').insert(payloadReceta)
         if (recError) {
-          alert('Error al guardar: ' + recError.message)
+          avisarError('No se pudo guardar: ' + recError.message)
           return
         }
       }
@@ -971,21 +996,16 @@ export const Inventario: React.FC = () => {
         await sincronizarOpciones('producto_id', productoId, formPlatoOpciones)
       }
 
-      // Al tener éxito: cierra el modal, muestra un toast o alert de confirmación y refresca la lista de platos e insumos
+      // Al tener éxito: cierra la ventana, avisa y refresca la lista de platos e insumos
       setModalPlatoAbierto(false)
-      const mensajeExito = `Plato "${nombre}" y su receta guardados exitosamente.`
-      setNotification({
-        type: 'success',
-        message: `✅ ${mensajeExito}`,
-      })
-      alert(mensajeExito)
+      setNotification({ type: 'success', message: `${nombre}: plato guardado.` })
 
       invalidateMenuCache()
       await Promise.all([cargarProductos(), cargarInsumos(), cargarEnvases(), cargarTodasLasRecetas()])
     } catch (error: any) {
       console.error('Error al guardar plato y receta:', error)
       const msg = error?.message || String(error)
-      alert('Error al guardar: ' + msg)
+      avisarError('No se pudo guardar: ' + msg)
     } finally {
       setGuardando(false)
     }
@@ -1239,37 +1259,49 @@ export const Inventario: React.FC = () => {
   }
 
   if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center text-slate-100">
-        <div className="w-12 h-12 border-4 border-slate-700 border-t-blue-500 rounded-full animate-spin mb-4" />
-        <h3 className="text-xl font-bold">Cargando inventario y menú...</h3>
-        <p className="text-sm text-slate-400 mt-1">Sincronizando insumos, platos, recetas y auditoría</p>
-      </div>
-    )
+    return <p className="py-24 text-center text-nombre font-bold text-slate-900">Cargando inventario...</p>
   }
 
-  return (
-    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-6 text-left">
-      {/* Encabezado Principal */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800">
-        <div>
-          <div className="flex items-center gap-3">
-            <span className="p-2.5 bg-blue-600/20 border border-blue-500/40 rounded-2xl text-2xl">
-              📦
-            </span>
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                Control de Inventario y Carta
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                Gestión de insumos en bodega, menú de platos con recetas vinculadas y auditoría de mermas
-              </p>
-            </div>
-          </div>
-        </div>
+  const pestanas: Array<{ id: TabType; icono: string; texto: string; alerta?: number; visible: boolean }> = [
+    { id: 'insumos', icono: '📦', texto: 'Insumos', alerta: insumosEnAlerta.length, visible: true },
+    { id: 'compras', icono: '🛒', texto: 'Compras', visible: true },
+    { id: 'conteo', icono: '📝', texto: 'Conteo físico', visible: isAdmin },
+    { id: 'carta-recetas', icono: '🍽️', texto: 'Carta y recetas', visible: true },
+    { id: 'opciones', icono: '🥩', texto: 'Opciones de platos', visible: isAdmin },
+    { id: 'envases', icono: '🥡', texto: 'Envases', visible: true },
+    { id: 'auditoria', icono: '📋', texto: 'Movimientos', visible: true },
+  ]
 
-        {/* Acciones superiores contextuales */}
+  const tituloMovimiento =
+    movTipo === 'entrada' ? 'Entrada' : movTipo === 'merma' ? 'Merma' : 'Ajuste'
+  const sumaMovimiento = movTipo === 'entrada' || movTipo === 'ajuste_positivo'
+
+  return (
+    <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 py-4 flex flex-col gap-4 text-left text-cuerpo text-slate-900">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <h1 className="text-titulo font-extrabold">Inventario</h1>
+
         <div className="flex items-center gap-2 flex-wrap">
+          {isAdmin && activeTab === 'insumos' && (
+            <button type="button" onClick={abrirModalCrearInsumo} className={botonElegido}>
+              + Nuevo insumo
+            </button>
+          )}
+          {isAdmin && activeTab === 'carta-recetas' && (
+            <button type="button" onClick={abrirModalCrearPlato} className={botonElegido}>
+              + Nuevo plato
+            </button>
+          )}
+          {isAdmin && activeTab === 'envases' && (
+            <button type="button" onClick={abrirModalCrearEnvase} className={botonElegido}>
+              + Nuevo envase
+            </button>
+          )}
+          {!['compras', 'conteo', 'opciones'].includes(activeTab) && (
+            <button type="button" onClick={() => void handleExportarPestanaInventarioCsv()} className={botonSecundario}>
+              📥 Exportar a Excel
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1281,192 +1313,49 @@ export const Inventario: React.FC = () => {
                 void cargarMovimientos()
               }
             }}
-            className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 hover:text-white rounded-xl border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm"
+            className={botonSecundario}
           >
             🔄 Actualizar
           </button>
-
-          {!['compras', 'conteo', 'opciones'].includes(activeTab) && (
-            <button
-              type="button"
-              onClick={() => void handleExportarPestanaInventarioCsv()}
-              className="min-h-[40px] px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-emerald-300 hover:text-emerald-200 rounded-xl border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-            >
-              <span>📥</span>
-              <span>Exportar CSV / Excel</span>
-            </button>
-          )}
-
-          {isAdmin && activeTab === 'insumos' && (
-            <button
-              type="button"
-              onClick={abrirModalCrearInsumo}
-              className="min-h-[40px] px-4 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 active:scale-95 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-blue-600/30 transition-all"
-            >
-              <span>+ Nuevo Insumo</span>
-            </button>
-          )}
-
-          {isAdmin && activeTab === 'carta-recetas' && (
-            <button
-              type="button"
-              onClick={abrirModalCrearPlato}
-              className="min-h-[40px] px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-emerald-600/30 transition-all"
-            >
-              <span>+ Nuevo Plato</span>
-            </button>
-          )}
-
-          {isAdmin && activeTab === 'envases' && (
-            <button
-              type="button"
-              onClick={abrirModalCrearEnvase}
-              className="min-h-[40px] px-4 py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 active:scale-95 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-amber-600/30 transition-all"
-            >
-              <span>+ Nuevo Envase</span>
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Alerta o Notificación flotante */}
+      {/* Aviso: queda por encima de las ventanas para que un error al guardar se vea */}
       {notification && (
         <div
           role="alert"
-          className={`p-4 rounded-2xl text-sm font-semibold flex items-center justify-between gap-3 shadow-xl transition-all animate-in fade-in duration-200 ${
-            notification.type === 'success'
-              ? 'bg-emerald-950/80 border-2 border-emerald-500 text-emerald-200'
-              : notification.type === 'error'
-                ? 'bg-rose-950/80 border-2 border-rose-500 text-rose-200'
-                : 'bg-blue-950/80 border-2 border-blue-500 text-blue-200'
-          }`}
+          className={`${
+            notification.type === 'success' ? avisoOk : notification.type === 'error' ? avisoError : avisoAtencion
+          } fixed inset-x-3 top-3 lg:top-[84px] z-[70] mx-auto flex max-w-xl items-center justify-between gap-3 shadow-lg`}
         >
-          <div className="flex items-center gap-2.5">
-            <span className="text-xl">
-              {notification.type === 'success' ? '✅' : notification.type === 'error' ? '⚠️' : 'ℹ️'}
-            </span>
-            <span>{notification.message}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNotification(null)}
-            className="text-xs px-2.5 py-1 bg-black/40 hover:bg-black/60 rounded-lg text-white"
-          >
-            ✕
+          <span>
+            {notification.type === 'success' ? '✓ ' : '⚠ '}
+            {notification.message}
+          </span>
+          <button type="button" onClick={() => setNotification(null)} className={`${botonSecundario} shrink-0`}>
+            Entendido
           </button>
         </div>
       )}
 
-      {/* Pestañas de Navegación (Tabs) */}
-      <div className="flex items-center gap-2 bg-slate-800/80 p-1.5 rounded-2xl border border-slate-700 max-w-full sm:max-w-fit overflow-x-auto">
-        {/* Pestaña 1 */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('insumos')}
-          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-            activeTab === 'insumos'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-          }`}
-        >
-          <span>📦</span>
-          <span>Insumos y Stock</span>
-          {insumosEnAlerta.length > 0 && (
-            <span className="ml-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-500 text-white">
-              {insumosEnAlerta.length}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('compras')}
-          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-            activeTab === 'compras'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-          }`}
-        >
-          <span>🛒</span>
-          <span>Compras</span>
-        </button>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('conteo')}
-            className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeTab === 'conteo'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-                : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <span>📝</span>
-            <span>Conteo físico</span>
-          </button>
-        )}
-
-        {/* Pestaña 2: Carta y Recetas */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('carta-recetas')}
-          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-            activeTab === 'carta-recetas'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-          }`}
-        >
-          <span>🍽️</span>
-          <span>Carta y Recetas</span>
-          <span className="text-xs text-slate-300 font-bold bg-slate-700/60 px-2 py-0.5 rounded-lg">
-            {productos.length}
-          </span>
-        </button>
-
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('opciones')}
-            className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-              activeTab === 'opciones'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-                : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-            }`}
-          >
-            <span>🥩</span>
-            <span>Opciones de platos</span>
-          </button>
-        )}
-
-        {/* Pestaña Envases / Recipientes (Para llevar) */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('envases')}
-          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-            activeTab === 'envases'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-          }`}
-        >
-          <span>🥡</span>
-          <span>Envases (Para llevar)</span>
-          <span className="text-xs text-slate-300 font-bold bg-slate-700/60 px-2 py-0.5 rounded-lg">
-            {envasesActivos.length}
-          </span>
-        </button>
-
-        {/* Pestaña 3: Auditoría y Mermas */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('auditoria')}
-          className={`min-h-[42px] px-4 sm:px-5 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition-all flex items-center gap-2 whitespace-nowrap ${
-            activeTab === 'auditoria'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30 scale-[1.02]'
-              : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-          }`}
-        >
-          <span>📋</span>
-          <span>Auditoría y Mermas</span>
-        </button>
+      <div className="grid grid-cols-3 sm:flex sm:flex-wrap gap-2">
+        {pestanas
+          .filter((t) => t.visible)
+          .map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={activeTab === t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`${botonOpcion(activeTab === t.id)} !px-2 sm:!px-4 !text-min sm:!text-cuerpo`}
+            >
+              <span aria-hidden="true" className="hidden sm:inline">{t.icono}</span>
+              <span>{t.texto}</span>
+              {!!t.alerta && (
+                <span className="rounded-lg bg-amber-200 px-2 text-min font-extrabold text-slate-900">{t.alerta}</span>
+              )}
+            </button>
+          ))}
       </div>
 
       {activeTab === 'compras' && <Compras insumos={insumos} onCambio={() => void cargarInsumos()} />}
@@ -1475,430 +1364,178 @@ export const Inventario: React.FC = () => {
         <OpcionesPlatos productos={productos} onCambio={() => void cargarGruposOpciones()} />
       )}
 
-      {/* ========================================================================= */}
-      {/* PESTAÑA 1: INSUMOS Y STOCK */}
-      {/* ========================================================================= */}
+      {/* ===================== INSUMOS ===================== */}
       {activeTab === 'insumos' && (
-        <div className="flex flex-col gap-6">
-          {/* Tarjetas de Resumen Superior */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Insumos Activos
-                </span>
-                <span className="p-2 bg-blue-500/10 text-blue-400 rounded-xl text-lg">📦</span>
-              </div>
-              <div className="mt-3">
-                <span className="text-3xl font-black text-white">{insumosActivos.length}</span>
-                <p className="text-xs text-slate-400 mt-1">Materias primas en catálogo</p>
-              </div>
-            </div>
+        <div className="flex flex-col gap-3">
+          <input
+            type="search"
+            aria-label="Buscar insumo"
+            value={busquedaInsumo}
+            onChange={(e) => setBusquedaInsumo(e.target.value)}
+            placeholder="🔍 Buscar insumo"
+            className={campo}
+          />
 
-            <div
-              onClick={() => setFiltroStock(filtroStock === 'alerta' ? 'todos' : 'alerta')}
-              className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between shadow-lg ${
-                insumosEnAlerta.length > 0
-                  ? 'bg-amber-950/30 border-amber-500/50 hover:border-amber-400'
-                  : 'bg-slate-800/90 border-slate-700/80'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" aria-pressed={filtroStock === 'todos'} onClick={() => setFiltroStock('todos')} className={botonOpcion(filtroStock === 'todos')}>
+              Todos ({insumosActivos.length})
+            </button>
+            <button
+              type="button"
+              aria-pressed={filtroStock === 'alerta'}
+              onClick={() => setFiltroStock('alerta')}
+              className={filtroStock === 'alerta' ? botonElegido : insumosEnAlerta.length > 0 ? `${botonSecundario} !bg-amber-100 !border-amber-700` : botonSecundario}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">
-                  En Alerta Mínima
-                </span>
-                <span className="p-2 bg-amber-500/10 text-amber-400 rounded-xl text-lg">⚠️</span>
-              </div>
-              <div className="mt-3">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-black text-amber-300">{insumosEnAlerta.length}</span>
-                  <span className="text-xs text-amber-400/80">bajo mínimo</span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1">Toca para filtrar en riesgo</p>
-              </div>
-            </div>
-
-            <div
-              onClick={() => setFiltroStock(filtroStock === 'negativos' ? 'todos' : 'negativos')}
-              className={`p-5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between shadow-lg ${
-                insumosEnNegativo.length > 0
-                  ? 'bg-rose-950/40 border-rose-500/60 hover:border-rose-400 animate-pulse'
-                  : 'bg-slate-800/90 border-slate-700/80'
-              }`}
+              ⚠️ Se acaban ({insumosEnAlerta.length})
+            </button>
+            <button
+              type="button"
+              aria-pressed={filtroStock === 'negativos'}
+              onClick={() => setFiltroStock('negativos')}
+              className={filtroStock === 'negativos' ? botonElegido : insumosEnNegativo.length > 0 ? botonPeligro : botonSecundario}
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-rose-300 uppercase tracking-wider">
-                  Stock en Negativo
-                </span>
-                <span className="p-2 bg-rose-500/10 text-rose-400 rounded-xl text-lg">⛔</span>
-              </div>
-              <div className="mt-3">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-black text-rose-300">{insumosEnNegativo.length}</span>
-                  <span className="text-xs text-rose-400/90 font-semibold">ventas sin compra</span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Se vendieron platos sin registrar la compra
-                </p>
-              </div>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Valoración Bodega
-                </span>
-                <span className="p-2 bg-emerald-500/10 text-emerald-400 rounded-xl text-lg">💰</span>
-              </div>
-              <div className="mt-3">
-                <span className="text-2xl sm:text-3xl font-black text-emerald-400">
-                  {formatPrice(valorTotalInventario)}
-                </span>
-                <p className="text-xs text-slate-400 mt-1">Capital en existencias actuales</p>
-              </div>
-            </div>
+              ⛔ En negativo ({insumosEnNegativo.length})
+            </button>
+            {isAdmin && (
+              <button type="button" aria-pressed={filtroStock === 'inactivos'} onClick={() => setFiltroStock('inactivos')} className={botonOpcion(filtroStock === 'inactivos')}>
+                Inactivos
+              </button>
+            )}
+            <p className="sm:ml-auto">
+              Lo que hay vale <strong className={`text-nombre font-extrabold ${dinero}`}>{formatPrice(valorTotalInventario)}</strong>
+            </p>
           </div>
 
-          {/* Barra de Filtros y Búsqueda */}
-          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-slate-800/60 p-3 rounded-2xl border border-slate-700/80">
-            <div className="relative flex-1">
-              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
-                🔍
-              </span>
-              <input
-                type="text"
-                value={busquedaInsumo}
-                onChange={(e) => setBusquedaInsumo(e.target.value)}
-                placeholder="Buscar insumo por nombre (ej. carne, camarón, arroz, porcion...)"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setFiltroStock('todos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroStock === 'todos'
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'bg-slate-900/80 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Todos ({insumosActivos.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroStock('alerta')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                  filtroStock === 'alerta'
-                    ? 'bg-amber-600 text-white shadow'
-                    : 'bg-slate-900/80 text-amber-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                <span>⚠️ En Alerta</span>
-                <span>({insumosEnAlerta.length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroStock('negativos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                  filtroStock === 'negativos'
-                    ? 'bg-rose-600 text-white shadow'
-                    : 'bg-slate-900/80 text-rose-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                <span>⛔ Negativos</span>
-                <span>({insumosEnNegativo.length})</span>
-              </button>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setFiltroStock('inactivos')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    filtroStock === 'inactivos'
-                      ? 'bg-slate-700 text-white shadow'
-                      : 'bg-slate-900/80 text-slate-500 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  Inactivos
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Tabla de Insumos */}
           {insumosFiltrados.length === 0 ? (
-            <div className="text-center py-16 px-4 rounded-3xl bg-slate-800/40 border border-slate-800">
-              <span className="text-5xl">📦</span>
-              <h3 className="text-slate-200 font-bold text-lg mt-3">No se encontraron insumos</h3>
-              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                No hay insumos que coincidan con la búsqueda o filtro seleccionado.
-              </p>
+            <div className={`${panel} flex flex-col items-center gap-3 p-6 text-center`}>
+              <p className="text-nombre font-bold">No hay insumos aquí</p>
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={abrirModalCrearInsumo}
-                  className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-xl transition-all shadow"
-                >
-                  + Crear Primer Insumo
+                <button type="button" onClick={abrirModalCrearInsumo} className={botonElegido}>
+                  + Nuevo insumo
                 </button>
               )}
             </div>
           ) : (
-            <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-800/80 border-b border-slate-700 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                      <th className="py-3.5 px-4">Insumo</th>
-                      <th className="py-3.5 px-4 text-center">Unidad</th>
-                      <th className="py-3.5 px-4 text-right">Stock Actual</th>
-                      <th className="py-3.5 px-4 text-right">Mínimo</th>
-                      <th className="py-3.5 px-4 text-right">Costo Unit.</th>
-                      <th className="py-3.5 px-4 text-right">Valor Total</th>
-                      <th className="py-3.5 px-4 text-center">Acciones Rápidas</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-sm">
-                    {insumosFiltrados.map((insumo) => {
-                      const stockActual = Number(insumo.stock_actual)
-                      const stockMin = Number(insumo.stock_minimo)
-                      const costo = Number(insumo.costo_unitario || 0)
-                      const valorTotal = Math.max(0, stockActual) * costo
+            <ul className="flex flex-col gap-2">
+              {insumosFiltrados.map((insumo) => {
+                const stockActual = Number(insumo.stock_actual)
+                const stockMin = Number(insumo.stock_minimo)
+                const costo = Number(insumo.costo_unitario || 0)
+                const valorTotal = Math.max(0, stockActual) * costo
 
-                      const esNegativo = stockActual < 0
-                      const esAlerta = stockActual <= stockMin && !esNegativo
+                const esNegativo = stockActual < 0
+                const esAlerta = stockActual <= stockMin && !esNegativo
 
-                      return (
-                        <tr
-                          key={insumo.id}
-                          className={`hover:bg-slate-800/50 transition-colors ${
-                            !insumo.activo ? 'opacity-50 bg-slate-950/40' : ''
-                          }`}
-                        >
-                          <td className="py-4 px-4 font-semibold text-white">
-                            <div className="flex items-center gap-2">
-                              <span>{insumo.nombre}</span>
-                              {!insumo.activo && (
-                                <span className="text-[10px] uppercase font-black px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                                  Inactivo
-                                </span>
-                              )}
-                            </div>
-                          </td>
+                return (
+                  <li
+                    key={insumo.id}
+                    className={`${panel} flex flex-col gap-3 p-3 xl:flex-row xl:items-center ${!insumo.activo ? '!bg-slate-100' : ''}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-nombre font-extrabold break-words">
+                        {insumo.nombre}
+                        {!insumo.activo && <span className="ml-2 rounded-lg bg-slate-800 px-2 text-min text-white">Inactivo</span>}
+                      </p>
+                      <p className="text-min">
+                        Mínimo {formatCantidad(stockMin, insumo.unidad)} · {formatPrice(costo)} por {insumo.unidad}
+                      </p>
+                    </div>
 
-                          <td className="py-4 px-4 text-center">
-                            <span className="inline-block px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700">
-                              {insumo.unidad}
-                            </span>
-                          </td>
+                    <div className="flex flex-wrap items-center justify-between gap-2 xl:w-[360px] xl:justify-end xl:text-right">
+                      <p className={`text-min font-bold ${dinero}`}>Vale {formatPrice(valorTotal)}</p>
+                      <p
+                        className={`rounded-lg px-2 py-1 text-nombre font-extrabold ${
+                          esNegativo ? 'bg-red-800 text-white' : esAlerta ? 'bg-amber-200' : ''
+                        }`}
+                      >
+                        {esNegativo ? '⛔ ' : esAlerta ? '⚠️ ' : 'Hay '}
+                        {formatCantidad(stockActual, insumo.unidad)}
+                      </p>
+                      {(esNegativo || esAlerta) && (
+                        <p className={`w-full text-min font-bold ${esNegativo ? 'text-red-800' : ''}`}>
+                          {esNegativo ? 'Falta registrar la compra' : 'Se está acabando'}
+                        </p>
+                      )}
+                    </div>
 
-                          <td className="py-4 px-4 text-right">
-                            <div className="flex flex-col items-end">
-                              <span
-                                className={`text-base font-black ${
-                                  esNegativo
-                                    ? 'text-rose-400 flex items-center gap-1 animate-pulse'
-                                    : esAlerta
-                                      ? 'text-amber-300'
-                                      : 'text-emerald-400'
-                                }`}
-                              >
-                                {esNegativo && '⛔ '}
-                                {formatCantidad(stockActual, insumo.unidad)}
-                              </span>
-                              {esNegativo ? (
-                                <span className="text-[10px] font-bold text-rose-400/90 bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-800/60 mt-0.5">
-                                  Falta registrar compra
-                                </span>
-                              ) : esAlerta ? (
-                                <span className="text-[10px] font-bold text-amber-400 bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-800/60 mt-0.5">
-                                  Alerta de mínimo
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
-
-                          <td className="py-4 px-4 text-right text-slate-300 font-medium">
-                            {formatCantidad(stockMin, insumo.unidad)}
-                          </td>
-
-                          <td className="py-4 px-4 text-right text-slate-300 font-medium">
-                            {formatPrice(costo)}
-                          </td>
-
-                          <td className="py-4 px-4 text-right font-bold text-slate-200">
-                            {formatPrice(valorTotal)}
-                          </td>
-
-                          <td className="py-4 px-4">
-                            <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                              <button
-                                type="button"
-                                onClick={() => abrirModalMovimiento(insumo, 'entrada')}
-                                title="Registrar compra o abastecimiento"
-                                className="min-h-[36px] px-3 py-1.5 bg-emerald-600/90 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center gap-1"
-                              >
-                                <span>+ Entrada</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => abrirModalMovimiento(insumo, 'merma')}
-                                title="Registrar desperdicio, daño o baja"
-                                className="min-h-[36px] px-3 py-1.5 bg-rose-700/80 hover:bg-rose-600 active:scale-95 text-white font-bold text-xs rounded-xl transition-all shadow-sm flex items-center gap-1"
-                              >
-                                <span>- Merma</span>
-                              </button>
-
-                              {isAdmin && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => abrirModalEditarInsumo(insumo)}
-                                    title="Editar datos del insumo"
-                                    className="min-h-[36px] p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl border border-slate-700 transition-all text-xs"
-                                  >
-                                    ✏️
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleActivoInsumo(insumo)}
-                                    title={insumo.activo ? 'Inactivar insumo (borrado lógico)' : 'Reactivar insumo'}
-                                    className="min-h-[36px] px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl border border-slate-700 text-xs font-semibold"
-                                  >
-                                    {insumo.activo ? 'Inactivar' : 'Activar'}
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:flex sm:flex-wrap">
+                      <button type="button" onClick={() => abrirModalMovimiento(insumo, 'entrada')} className={botonElegido}>
+                        + Entrada
+                      </button>
+                      <button type="button" onClick={() => abrirModalMovimiento(insumo, 'merma')} className={botonPeligro}>
+                        − Merma
+                      </button>
+                      {isAdmin && (
+                        <>
+                          <button type="button" onClick={() => abrirModalEditarInsumo(insumo)} className={botonSecundario}>
+                            ✏️ Editar
+                          </button>
+                          <button type="button" onClick={() => setInsumoAConfirmar(insumo)} className={botonSecundario}>
+                            {insumo.activo ? 'Inactivar' : 'Activar'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
           )}
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* PESTAÑA 2: CARTA Y RECETAS */}
-      {/* ========================================================================= */}
+      {/* ===================== CARTA Y RECETAS ===================== */}
       {activeTab === 'carta-recetas' && (
-        <div className="flex flex-col gap-6">
-          {/* Barra de Filtros, Búsqueda y Categorías */}
-          <div className="flex flex-col gap-3 bg-slate-800/60 p-4 rounded-3xl border border-slate-700/80 shadow-lg">
-            <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-              {/* Buscador de plato */}
-              <div className="relative flex-1">
-                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
-                  🔍
-                </span>
-                <input
-                  type="text"
-                  value={busquedaPlato}
-                  onChange={(e) => setBusquedaPlato(e.target.value)}
-                  placeholder="Buscar plato en la carta (ej. Cazuela de Mariscos, Carne Asada, Limonada...)"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
-                />
-              </div>
+        <div className="flex flex-col gap-3">
+          <input
+            type="search"
+            aria-label="Buscar plato"
+            value={busquedaPlato}
+            onChange={(e) => setBusquedaPlato(e.target.value)}
+            placeholder="🔍 Buscar plato"
+            className={campo}
+          />
 
-              {/* Filtro de disponibilidad */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setFiltroEstadoPlato('todos')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    filtroEstadoPlato === 'todos'
-                      ? 'bg-blue-600 text-white shadow'
-                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  Todos ({productos.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroEstadoPlato('disponibles')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                    filtroEstadoPlato === 'disponibles'
-                      ? 'bg-emerald-600 text-white shadow'
-                      : 'bg-slate-900 text-emerald-400 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  <span>🟢 Disponibles</span>
-                  <span>({productos.filter((p) => p.disponible).length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroEstadoPlato('agotados')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${
-                    filtroEstadoPlato === 'agotados'
-                      ? 'bg-rose-600 text-white shadow'
-                      : 'bg-slate-900 text-rose-400 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  <span>🔴 Agotados / Inactivos</span>
-                  <span>({productos.filter((p) => !p.disponible).length})</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Selector de Categorías (Pills) */}
-            <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-slate-700/60">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                Categoría:
-              </span>
-              <button
-                type="button"
-                onClick={() => setFiltroCategoriaPlato('todas')}
-                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                  filtroCategoriaPlato === 'todas'
-                    ? 'bg-slate-200 text-slate-900 shadow'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Todas las categorías
-              </button>
-              {categorias.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setFiltroCategoriaPlato(String(cat.id))}
-                  className={`px-3 py-1 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                    filtroCategoriaPlato === String(cat.id)
-                      ? 'bg-slate-200 text-slate-900 shadow'
-                      : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  {cat.nombre}
-                </button>
-              ))}
-            </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" aria-pressed={filtroEstadoPlato === 'todos'} onClick={() => setFiltroEstadoPlato('todos')} className={botonOpcion(filtroEstadoPlato === 'todos')}>
+              Todos ({productos.length})
+            </button>
+            <button type="button" aria-pressed={filtroEstadoPlato === 'disponibles'} onClick={() => setFiltroEstadoPlato('disponibles')} className={botonOpcion(filtroEstadoPlato === 'disponibles')}>
+              ✓ Disponibles ({productos.filter((p) => p.disponible).length})
+            </button>
+            <button type="button" aria-pressed={filtroEstadoPlato === 'agotados'} onClick={() => setFiltroEstadoPlato('agotados')} className={botonOpcion(filtroEstadoPlato === 'agotados')}>
+              ✕ Agotados ({productos.filter((p) => !p.disponible).length})
+            </button>
           </div>
 
-          {/* Grid de Platos de la Carta */}
+          <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Categorías" role="group">
+            <button type="button" aria-pressed={filtroCategoriaPlato === 'todas'} onClick={() => setFiltroCategoriaPlato('todas')} className={`${botonOpcion(filtroCategoriaPlato === 'todas')} shrink-0 whitespace-nowrap`}>
+              Todas las categorías
+            </button>
+            {categorias.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                aria-pressed={filtroCategoriaPlato === String(cat.id)}
+                onClick={() => setFiltroCategoriaPlato(String(cat.id))}
+                className={`${botonOpcion(filtroCategoriaPlato === String(cat.id))} shrink-0 whitespace-nowrap`}
+              >
+                {cat.nombre}
+              </button>
+            ))}
+          </div>
+
           {productosFiltrados.length === 0 ? (
-            <div className="text-center py-20 px-4 rounded-3xl bg-slate-800/40 border border-slate-800">
-              <span className="text-5xl">🍽️</span>
-              <h3 className="text-slate-200 font-bold text-lg mt-3">No hay platos que coincidan</h3>
-              <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-                No se encontraron platos con los filtros aplicados.
-              </p>
+            <div className={`${panel} flex flex-col items-center gap-3 p-6 text-center`}>
+              <p className="text-nombre font-bold">No hay platos aquí</p>
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={abrirModalCrearPlato}
-                  className="mt-4 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl transition-all shadow"
-                >
-                  + Crear Nuevo Plato
+                <button type="button" onClick={abrirModalCrearPlato} className={botonElegido}>
+                  + Nuevo plato
                 </button>
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {productosFiltrados.map((prod) => {
                 const recetaDelPlato = recetasPorProducto.get(prod.id) || []
                 const tieneReceta = recetaDelPlato.length > 0
@@ -1934,133 +1571,56 @@ export const Inventario: React.FC = () => {
                   prod.envases || (prod.envase_id ? envasesMap.get(prod.envase_id) : null) || null
 
                 return (
-                  <div
+                  <article
                     key={prod.id}
-                    className={`p-5 rounded-3xl border transition-all flex flex-col justify-between gap-4 shadow-xl ${
-                      prod.disponible
-                        ? 'bg-slate-900 border-slate-800 hover:border-slate-700'
-                        : 'bg-slate-950/70 border-slate-800/60 opacity-80'
-                    }`}
+                    className={`${panel} flex flex-col gap-3 p-4 ${!prod.disponible ? '!border-2 !border-red-800 !bg-red-50' : ''}`}
                   >
-                    {/* Fila Superior: Nombre, Categoría y Switch Rápido */}
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700">
-                            {nombreCategoria}
-                          </span>
-                        </div>
-                        <h3 className="font-extrabold text-white text-lg leading-snug mt-1.5">
-                          {prod.nombre}
-                        </h3>
-                      </div>
-
-                      {/* Switch Rápido Activar / Desactivar (Disponible para admin y cajero) */}
-                      <div className="flex flex-col items-end">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleDisponiblePlato(prod)}
-                          title={`Click para marcar como ${prod.disponible ? 'Agotado' : 'Disponible'}`}
-                          className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 focus:ring-offset-slate-900 ${
-                            prod.disponible ? 'bg-emerald-600' : 'bg-slate-700'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
-                              prod.disponible ? 'translate-x-6' : 'translate-x-1'
-                            }`}
-                          />
-                        </button>
-                        <span
-                          className={`text-[10px] font-black uppercase tracking-wider mt-1 ${
-                            prod.disponible ? 'text-emerald-400' : 'text-rose-400'
-                          }`}
-                        >
-                          {prod.disponible ? 'Disponible' : 'Agotado'}
-                        </span>
-                      </div>
+                    <div>
+                      <p className="text-min">{nombreCategoria}</p>
+                      <h3 className="text-nombre font-extrabold break-words">{prod.nombre}</h3>
                     </div>
 
-                    {/* Fila Central: Precios y Resumen de Receta */}
-                    <div className="space-y-3 pt-2 border-t border-slate-800/80">
-                      {/* Precio de venta y costos */}
-                      <div className="flex items-baseline justify-between">
-                        <div>
-                          <span className="text-[10px] font-bold text-slate-400 block uppercase">
-                            Precio de Venta
-                          </span>
-                          <span className="text-xl font-black text-emerald-400">
-                            {formatPrice(prod.precio)}
-                          </span>
-                        </div>
-
-                        <div className="text-right">
-                          <span className="text-[10px] font-bold text-slate-400 block uppercase">
-                            Costo Insumos
-                          </span>
-                          <span
-                            className={`text-sm font-extrabold ${
-                              tieneReceta ? 'text-amber-300' : 'text-slate-500'
-                            }`}
-                          >
-                            {tieneReceta ? formatPrice(costoEstimado) : '-'}
-                          </span>
-                          {tieneReceta && (
-                            <span className="text-[10px] text-emerald-400 font-bold block">
-                              Margen: {margen.toFixed(0)}%
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Envase por defecto para llevar */}
-                      <div className="px-3 py-2 rounded-xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-between gap-2 text-xs">
-                        <span className="text-slate-400 font-bold flex items-center gap-1.5">
-                          <span>🥡</span>
-                          <span>Para llevar:</span>
-                        </span>
-                        {envaseAsignado && envaseAsignado.activo !== false ? (
-                          <span className="font-extrabold text-amber-300 bg-amber-950/60 border border-amber-600/40 px-2 py-0.5 rounded-lg">
-                            {envaseAsignado.nombre} (+{formatPrice(Number(envaseAsignado.precio_adicional) || 0)})
-                          </span>
-                        ) : (
-                          <span className="text-slate-500 font-semibold">
-                            Sin adicional ($0)
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Resumen de receta */}
-                      <div className="p-3 rounded-2xl bg-slate-800/60 border border-slate-700/60 text-xs">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-1">
-                          Insumos en Receta:
-                        </span>
-                        {tieneReceta ? (
-                          <p className="text-slate-200 leading-relaxed font-medium line-clamp-3">
-                            <span className="text-blue-400 font-bold">Requiere: </span>
-                            {resumenIngredientes}
-                          </p>
-                        ) : (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold">
-                            <span>⚠️ Sin receta asignada</span>
-                          </div>
-                        )}
-                      </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`text-titulo font-extrabold ${dinero}`}>{formatPrice(prod.precio)}</span>
+                      <Interruptor
+                        activo={prod.disponible}
+                        si="Disponible"
+                        no="Agotado"
+                        onCambiar={() => void handleToggleDisponiblePlato(prod)}
+                      />
                     </div>
 
-                    {/* Fila Inferior: Botón Editar Plato y Receta (Solo Admin) */}
-                    {isAdmin && (
-                      <div className="pt-2 border-t border-slate-800/80 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => void abrirModalEditarPlato(prod)}
-                          className="min-h-[38px] px-4 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-white font-bold text-xs rounded-xl border border-slate-700 transition-all flex items-center gap-1.5 shadow"
-                        >
-                          <span>✏️ Editar Plato y Receta</span>
-                        </button>
-                      </div>
+                    {tieneReceta && (
+                      <p className="text-min">
+                        Cuesta {formatPrice(costoEstimado)} · Ganancia {margen.toFixed(0)}%
+                      </p>
                     )}
-                  </div>
+
+                    {envaseAsignado && envaseAsignado.activo !== false && (
+                      <p>
+                        <span className={`${marcaParaLlevar} !text-min`}>
+                          🥡 {envaseAsignado.nombre} +{formatPrice(Number(envaseAsignado.precio_adicional) || 0)}
+                        </span>
+                      </p>
+                    )}
+
+                    {tieneReceta ? (
+                      <p className="text-min line-clamp-3">
+                        <strong>Gasta: </strong>
+                        {resumenIngredientes}
+                      </p>
+                    ) : (
+                      <p>
+                        <span className={`${marcaNota} !text-min`}>⚠️ Sin receta</span>
+                      </p>
+                    )}
+
+                    {isAdmin && (
+                      <button type="button" onClick={() => void abrirModalEditarPlato(prod)} className={`${botonSecundario} mt-auto`}>
+                        ✏️ Editar
+                      </button>
+                    )}
+                  </article>
                 )
               })}
             </div>
@@ -2068,1419 +1628,722 @@ export const Inventario: React.FC = () => {
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* PESTAÑA ENVASES / RECIPIENTES (PARA LLEVAR) */}
-      {/* ========================================================================= */}
+      {/* ===================== ENVASES (PARA LLEVAR) ===================== */}
       {activeTab === 'envases' && (
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
           {migracionEnvasesPendiente && (
-            <div className="p-4 rounded-2xl bg-amber-950/60 border-2 border-amber-500/60 text-amber-200 text-xs sm:text-sm flex flex-col gap-1.5 shadow-lg">
-              <strong className="text-amber-300 text-sm">
-                ⚠️ Falta aplicar la migración SQL en Supabase
-              </strong>
-              <p>
-                Ejecuta el archivo <code className="bg-black/40 px-1.5 py-0.5 rounded font-mono">supabase/migrations/008_para_llevar_y_venta_rapida.sql</code> en el SQL Editor del proyecto Supabase para habilitar la tabla <code className="bg-black/40 px-1.5 py-0.5 rounded font-mono">envases</code> y las ventas rápidas.
-              </p>
-            </div>
+            <p className={avisoAtencion}>
+              ⚠ Los envases todavía no están activados: falta actualizar la base de datos (migración 008).
+            </p>
           )}
 
-          {/* Resumen de Envases */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Tipos de Recipiente Activos
-                </span>
-                <span className="p-2 bg-amber-500/10 text-amber-400 rounded-xl text-lg">🥡</span>
-              </div>
-              <span className="text-3xl font-black text-white mt-2 block">
-                {envasesActivos.length}
-              </span>
-              <span className="text-xs text-slate-400 mt-1 block">
-                Catálogo de envases sin control de stock
-              </span>
-            </div>
+          <input
+            type="search"
+            aria-label="Buscar envase"
+            value={busquedaEnvase}
+            onChange={(e) => setBusquedaEnvase(e.target.value)}
+            placeholder="🔍 Buscar envase"
+            className={campo}
+          />
 
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Platos con Envase Asignado
-                </span>
-                <span className="p-2 bg-emerald-500/10 text-emerald-400 rounded-xl text-lg">🍽️</span>
-              </div>
-              <span className="text-3xl font-black text-emerald-400 mt-2 block">
-                {productos.filter((p) => Boolean(p.envase_id)).length}
-              </span>
-              <span className="text-xs text-slate-400 mt-1 block">
-                De {productos.length} platos en la carta
-              </span>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Valores Configurados
-                </span>
-                <span className="p-2 bg-blue-500/10 text-blue-400 rounded-xl text-lg">💲</span>
-              </div>
-              <span className="text-xl sm:text-2xl font-black text-amber-300 mt-2 block">
-                {envasesActivos.length > 0
-                  ? `${formatPrice(
-                      Math.min(...envasesActivos.map((e) => Number(e.precio_adicional) || 0))
-                    )} – ${formatPrice(
-                      Math.max(...envasesActivos.map((e) => Number(e.precio_adicional) || 0))
-                    )}`
-                  : '$0'}
-              </span>
-              <span className="text-xs text-slate-400 mt-1 block">
-                Adicional automático al marcar &quot;Para llevar&quot;
-              </span>
-            </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" aria-pressed={filtroEstadoEnvase === 'activos'} onClick={() => setFiltroEstadoEnvase('activos')} className={botonOpcion(filtroEstadoEnvase === 'activos')}>
+              Activos ({envasesActivos.length})
+            </button>
+            <button type="button" aria-pressed={filtroEstadoEnvase === 'todos'} onClick={() => setFiltroEstadoEnvase('todos')} className={botonOpcion(filtroEstadoEnvase === 'todos')}>
+              Todos ({envases.length})
+            </button>
+            {isAdmin && (
+              <button type="button" aria-pressed={filtroEstadoEnvase === 'inactivos'} onClick={() => setFiltroEstadoEnvase('inactivos')} className={botonOpcion(filtroEstadoEnvase === 'inactivos')}>
+                Inactivos
+              </button>
+            )}
           </div>
 
-          {/* Buscador y Filtros de Envases */}
-          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-slate-800/60 p-3 rounded-2xl border border-slate-700/80">
-            <div className="relative flex-1">
-              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
-                🔍
-              </span>
-              <input
-                type="text"
-                value={busquedaEnvase}
-                onChange={(e) => setBusquedaEnvase(e.target.value)}
-                placeholder="Buscar tipo de recipiente (ej. Porta sopa, Bandeja icopor, Vaso...)"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() => setFiltroEstadoEnvase('activos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroEstadoEnvase === 'activos'
-                    ? 'bg-amber-600 text-white shadow'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Activos ({envasesActivos.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroEstadoEnvase('todos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroEstadoEnvase === 'todos'
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-700'
-                }`}
-              >
-                Todos ({envases.length})
-              </button>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => setFiltroEstadoEnvase('inactivos')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    filtroEstadoEnvase === 'inactivos'
-                      ? 'bg-slate-700 text-white shadow'
-                      : 'bg-slate-900 text-slate-500 hover:text-white border border-slate-700'
-                  }`}
-                >
-                  Inactivos
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Lista / Tabla de Envases */}
           {envasesFiltrados.length === 0 ? (
-            <div className="text-center py-16 px-4 rounded-3xl bg-slate-800/40 border border-slate-800">
-              <span className="text-5xl">🥡</span>
-              <h3 className="text-slate-200 font-bold text-lg mt-3">
-                No hay envases o recipientes registrados
-              </h3>
-              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-                Crea aquí los tipos de recipiente que usa el restaurante (por ejemplo de $1.000 o $2.000) y asígnalos por defecto a cada plato en Carta y Recetas.
-              </p>
+            <div className={`${panel} flex flex-col items-center gap-3 p-6 text-center`}>
+              <p className="text-nombre font-bold">No hay envases aquí</p>
               {isAdmin && !migracionEnvasesPendiente && (
-                <button
-                  type="button"
-                  onClick={abrirModalCrearEnvase}
-                  className="mt-4 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-xl transition-all shadow"
-                >
-                  + Crear Primer Envase
+                <button type="button" onClick={abrirModalCrearEnvase} className={botonElegido}>
+                  + Nuevo envase
                 </button>
               )}
             </div>
           ) : (
-            <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-800/80 border-b border-slate-700 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                      <th className="py-3.5 px-4">Tipo de Recipiente / Envase</th>
-                      <th className="py-3.5 px-4">Descripción</th>
-                      <th className="py-3.5 px-4 text-right">Precio Adicional</th>
-                      <th className="py-3.5 px-4 text-center">Platos Asignados</th>
-                      <th className="py-3.5 px-4 text-center">Estado</th>
-                      {isAdmin && <th className="py-3.5 px-4 text-center">Acciones Admin</th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-sm">
-                    {envasesFiltrados.map((env) => {
-                      const cantPlatos = conteoPlatosPorEnvase.get(env.id) || 0
-                      return (
-                        <tr
-                          key={env.id}
-                          className={`hover:bg-slate-800/50 transition-colors ${
-                            !env.activo ? 'opacity-55 bg-slate-950/40' : ''
-                          }`}
-                        >
-                          <td className="py-4 px-4 font-bold text-white">
-                            <div className="flex items-center gap-2">
-                              <span>🥡</span>
-                              <span>{env.nombre}</span>
-                            </div>
-                          </td>
-                          <td className="py-4 px-4 text-xs text-slate-400">
-                            {env.descripcion || '—'}
-                          </td>
-                          <td className="py-4 px-4 text-right">
-                            <span className="inline-block px-3 py-1 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-300 font-black font-mono text-base">
-                              +{formatPrice(Number(env.precio_adicional) || 0)}
-                            </span>
-                          </td>
-                          <td className="py-4 px-4 text-center">
-                            <span className="inline-block px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-300">
-                              {cantPlatos} plato{cantPlatos !== 1 ? 's' : ''}
-                            </span>
-                          </td>
-                          <td className="py-4 px-4 text-center">
-                            <span
-                              className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-                                env.activo
-                                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700/50'
-                                  : 'bg-slate-800 text-slate-400 border-slate-700'
-                              }`}
-                            >
-                              {env.activo ? 'Activo' : 'Inactivo'}
-                            </span>
-                          </td>
-                          {isAdmin && (
-                            <td className="py-4 px-4">
-                              <div className="flex items-center justify-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => abrirModalEditarEnvase(env)}
-                                  className="min-h-[36px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 rounded-xl border border-slate-700 text-xs font-bold transition-all flex items-center gap-1"
-                                >
-                                  <span>✏️ Editar precio</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleActivoEnvase(env)}
-                                  className="min-h-[36px] px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl border border-slate-700 text-xs font-semibold transition-all"
-                                >
-                                  {env.activo ? 'Inactivar' : 'Activar'}
-                                </button>
-                              </div>
-                            </td>
-                          )}
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {envasesFiltrados.map((env) => {
+                const cantPlatos = conteoPlatosPorEnvase.get(env.id) || 0
+                return (
+                  <li key={env.id} className={`${panel} flex flex-col gap-2 p-4 ${!env.activo ? '!bg-slate-100' : ''}`}>
+                    <p className="text-nombre font-extrabold break-words">
+                      🥡 {env.nombre}
+                      {!env.activo && <span className="ml-2 rounded-lg bg-slate-800 px-2 text-min text-white">Inactivo</span>}
+                    </p>
+                    {env.descripcion && <p className="text-min">{env.descripcion}</p>}
+                    <p className={`text-titulo font-extrabold ${dinero}`}>+{formatPrice(Number(env.precio_adicional) || 0)}</p>
+                    <p className="text-min">
+                      En {cantPlatos} plato{cantPlatos !== 1 ? 's' : ''}
+                    </p>
+                    {isAdmin && (
+                      <div className="mt-auto grid grid-cols-2 gap-2">
+                        <button type="button" onClick={() => abrirModalEditarEnvase(env)} className={botonSecundario}>
+                          ✏️ Editar
+                        </button>
+                        <button type="button" onClick={() => void handleToggleActivoEnvase(env)} className={botonSecundario}>
+                          {env.activo ? 'Inactivar' : 'Activar'}
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
           )}
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* PESTAÑA 3: AUDITORÍA Y MERMAS */}
-      {/* ========================================================================= */}
+      {/* ===================== MOVIMIENTOS Y MERMAS ===================== */}
       {activeTab === 'auditoria' && (
-        <div className="flex flex-col gap-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">
-                Total Movimientos
-              </span>
-              <span className="text-3xl font-black text-white mt-2 block">
-                {movimientos.length}
-              </span>
-              <span className="text-xs text-slate-400 mt-1 block">Registros auditados</span>
+        <div className="flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className={`${panel} p-4`}>
+              <p>Perdido en mermas</p>
+              <p className="text-titulo font-extrabold text-red-800">{formatPrice(totalPerdidoMermas)}</p>
             </div>
-
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <span className="text-xs font-bold text-rose-400 uppercase tracking-wider block">
-                Total Pérdidas en Mermas
-              </span>
-              <span className="text-2xl sm:text-3xl font-black text-rose-400 mt-2 block">
-                {formatPrice(totalPerdidoMermas)}
-              </span>
-              <span className="text-xs text-rose-300/80 mt-1 block">Daño, pérdida y desperdicio</span>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <span className="text-xs font-bold text-blue-400 uppercase tracking-wider block">
-                Costo en Ventas (Mesas)
-              </span>
-              <span className="text-2xl sm:text-3xl font-black text-blue-400 mt-2 block">
-                {formatPrice(totalGastadoVentas)}
-              </span>
-              <span className="text-xs text-blue-300/80 mt-1 block">Descuento automático por receta</span>
-            </div>
-
-            <div className="p-5 rounded-2xl bg-slate-800/90 border border-slate-700/80 shadow-lg">
-              <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block">
-                Entradas Registradas
-              </span>
-              <span className="text-2xl sm:text-3xl font-black text-emerald-400 mt-2 block">
-                {movimientos.filter((m) => m.tipo === 'entrada').length}
-              </span>
-              <span className="text-xs text-emerald-300/80 mt-1 block">Compras y abastecimiento</span>
+            <div className={`${panel} p-4`}>
+              <p>Costo de lo vendido</p>
+              <p className={`text-titulo font-extrabold ${dinero}`}>{formatPrice(totalGastadoVentas)}</p>
             </div>
           </div>
 
-          <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-slate-800/60 p-3 rounded-2xl border border-slate-700/80">
-            <div className="relative flex-1">
-              <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400 text-sm">
-                🔍
-              </span>
-              <input
-                type="text"
-                value={busquedaAuditoria}
-                onChange={(e) => setBusquedaAuditoria(e.target.value)}
-                placeholder="Filtrar por nombre de insumo o motivo..."
-                className="w-full pl-10 pr-4 py-2 bg-slate-900 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
+          <input
+            type="search"
+            aria-label="Buscar movimiento"
+            value={busquedaAuditoria}
+            onChange={(e) => setBusquedaAuditoria(e.target.value)}
+            placeholder="🔍 Buscar insumo o motivo"
+            className={campo}
+          />
 
-            <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ['todos', 'Todos'],
+                ['entrada', '📥 Entradas'],
+                ['consumo', '🍽️ Ventas'],
+                ['merma', '🗑️ Mermas'],
+                ['ajustes', '⚖️ Ajustes'],
+              ] as const
+            ).map(([valor, texto]) => (
               <button
+                key={valor}
                 type="button"
-                onClick={() => setFiltroTipoAuditoria('todos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroTipoAuditoria === 'todos'
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'bg-slate-900 text-slate-400 border border-slate-700'
-                }`}
+                aria-pressed={filtroTipoAuditoria === valor}
+                onClick={() => setFiltroTipoAuditoria(valor)}
+                className={botonOpcion(filtroTipoAuditoria === valor)}
               >
-                Todos
+                {texto}
               </button>
-              <button
-                type="button"
-                onClick={() => setFiltroTipoAuditoria('entrada')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroTipoAuditoria === 'entrada'
-                    ? 'bg-emerald-600 text-white shadow'
-                    : 'bg-slate-900 text-emerald-400 border border-slate-700'
-                }`}
-              >
-                📥 Compras
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroTipoAuditoria('consumo')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroTipoAuditoria === 'consumo'
-                    ? 'bg-blue-600 text-white shadow'
-                    : 'bg-slate-900 text-blue-400 border border-slate-700'
-                }`}
-              >
-                🍽️ Ventas
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroTipoAuditoria('merma')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroTipoAuditoria === 'merma'
-                    ? 'bg-rose-600 text-white shadow'
-                    : 'bg-slate-900 text-rose-400 border border-slate-700'
-                }`}
-              >
-                🗑️ Mermas
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroTipoAuditoria('ajustes')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                  filtroTipoAuditoria === 'ajustes'
-                    ? 'bg-amber-600 text-white shadow'
-                    : 'bg-slate-900 text-amber-400 border border-slate-700'
-                }`}
-              >
-                ⚖️ Ajustes
-              </button>
-            </div>
+            ))}
           </div>
 
           {cargandoMovimientos ? (
-            <div className="py-16 text-center text-slate-400">Cargando registros de auditoría...</div>
+            <p className="py-16 text-center font-bold">Cargando...</p>
           ) : movimientosFiltrados.length === 0 ? (
-            <div className="text-center py-16 px-4 rounded-3xl bg-slate-800/40 border border-slate-800">
-              <span className="text-5xl">📋</span>
-              <h3 className="text-slate-200 font-bold text-lg mt-3">Sin movimientos registrados</h3>
-              <p className="text-xs text-slate-400 mt-1">
-                No hay movimientos para el filtro de auditoría seleccionado.
-              </p>
-            </div>
+            <p className={`${panel} p-6 text-center text-nombre font-bold`}>No hay movimientos aquí</p>
           ) : (
-            <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-xl overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-800/80 border-b border-slate-700 text-[11px] font-black uppercase tracking-wider text-slate-400">
-                      <th className="py-3.5 px-4">Fecha y Hora</th>
-                      <th className="py-3.5 px-4">Insumo</th>
-                      <th className="py-3.5 px-4 text-center">Tipo</th>
-                      <th className="py-3.5 px-4 text-right">Cantidad</th>
-                      <th className="py-3.5 px-4">Motivo / Detalle</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 text-sm">
-                    {movimientosFiltrados.map((mov) => {
-                      const insumo = mov.insumos
-                      const nombreInsumo = insumo?.nombre || `Insumo #${mov.insumo_id}`
-                      const unidad = insumo?.unidad || 'und'
-                      const esPositivo = mov.tipo === 'entrada' || mov.tipo === 'ajuste_positivo'
+            <ul className="flex flex-col gap-2">
+              {movimientosFiltrados.map((mov) => {
+                const insumo = mov.insumos
+                const nombreInsumo = insumo?.nombre || 'Insumo sin nombre'
+                const unidad = insumo?.unidad || 'und'
+                const esPositivo = mov.tipo === 'entrada' || mov.tipo === 'ajuste_positivo'
 
-                      return (
-                        <tr key={mov.id} className="hover:bg-slate-800/40 transition-colors">
-                          <td className="py-3.5 px-4 text-xs font-semibold text-slate-300 whitespace-nowrap">
-                            {formatFecha(mov.fecha)}
-                          </td>
-                          <td className="py-3.5 px-4 font-bold text-white">{nombreInsumo}</td>
-                          <td className="py-3.5 px-4 text-center">
-                            <span
-                              className={`inline-block px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${
-                                mov.tipo === 'entrada'
-                                  ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/40'
-                                  : mov.tipo === 'merma'
-                                    ? 'bg-rose-950/80 text-rose-300 border border-rose-500/40'
-                                    : mov.tipo === 'consumo'
-                                      ? 'bg-blue-950/80 text-blue-300 border border-blue-500/40'
-                                      : 'bg-amber-950/80 text-amber-300 border border-amber-500/40'
-                              }`}
-                            >
-                              {mov.tipo === 'entrada'
-                                ? '📥 Entrada'
-                                : mov.tipo === 'merma'
-                                  ? '🗑️ Merma'
-                                  : mov.tipo === 'consumo'
-                                    ? '🍽️ Consumo'
-                                    : mov.tipo === 'ajuste_positivo'
-                                      ? '➕ Ajuste (+)'
-                                      : '➖ Ajuste (-)'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <span
-                              className={`font-black text-sm ${
-                                esPositivo ? 'text-emerald-400' : 'text-rose-400'
-                              }`}
-                            >
-                              {esPositivo ? '+' : '-'}
-                              {formatCantidad(Number(mov.cantidad), unidad)}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-xs text-slate-300">
-                            <div className="flex items-center gap-2">
-                              <span>{mov.motivo || 'Sin motivo especificado'}</span>
-                              {mov.pedido_id && (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-blue-300 border border-slate-700 font-bold">
-                                  Pedido #{mov.pedido_id}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                return (
+                  <li key={mov.id} className={`${panel} flex flex-col gap-2 p-3 md:flex-row md:items-center md:gap-4`}>
+                    <div className="flex items-center justify-between gap-3 md:w-[45%]">
+                      <p className="min-w-0 text-nombre font-extrabold break-words">{nombreInsumo}</p>
+                      <p className={`shrink-0 text-nombre font-extrabold ${esPositivo ? 'text-emerald-800' : 'text-red-800'}`}>
+                        {esPositivo ? '+' : '-'}
+                        {formatCantidad(Number(mov.cantidad), unidad)}
+                      </p>
+                    </div>
+                    <p>
+                      <span
+                        className={`inline-block rounded-lg px-2 py-0.5 text-min font-bold md:w-36 md:text-center ${
+                          mov.tipo === 'entrada'
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : mov.tipo === 'merma'
+                              ? 'bg-red-100 text-red-900'
+                              : mov.tipo === 'consumo'
+                                ? 'bg-slate-200'
+                                : 'bg-amber-200'
+                        }`}
+                      >
+                        {mov.tipo === 'entrada'
+                          ? '📥 Entrada'
+                          : mov.tipo === 'merma'
+                            ? '🗑️ Merma'
+                            : mov.tipo === 'consumo'
+                              ? '🍽️ Venta'
+                              : mov.tipo === 'ajuste_positivo'
+                                ? '➕ Ajuste'
+                                : '➖ Ajuste'}
+                      </span>
+                    </p>
+                    <p className="min-w-0 flex-1 text-min break-words">
+                      {formatFecha(mov.fecha)}
+                      {mov.motivo ? ` · ${mov.motivo}` : ''}
+                    </p>
+                  </li>
+                )
+              })}
+            </ul>
           )}
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 1: CREAR / EDITAR INSUMO (SOLO ADMIN) */}
-      {/* ========================================================================= */}
-      {modalInsumoAbierto && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
-        >
-          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl text-slate-100 flex flex-col gap-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2.5">
-                <span className="p-2 bg-blue-600/20 text-blue-400 rounded-xl text-xl">📦</span>
-                <div>
-                  <h3 className="text-lg font-black text-white">
-                    {insumoEditando ? 'Editar Insumo' : 'Nuevo Insumo en Bodega'}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    {insumoEditando
-                      ? 'Actualiza los parámetros de control del insumo'
-                      : 'Define el nombre, unidad de medida y stock mínimo'}
-                  </p>
-                </div>
-              </div>
+      {/* ===================== CONFIRMAR INACTIVAR / ACTIVAR INSUMO ===================== */}
+      {insumoAConfirmar && (
+        <Dialogo
+          titulo={`¿${insumoAConfirmar.activo ? 'Inactivar' : 'Activar'} ${insumoAConfirmar.nombre}?`}
+          onCerrar={() => setInsumoAConfirmar(null)}
+          pie={
+            <>
               <button
                 type="button"
-                onClick={() => setModalInsumoAbierto(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
+                onClick={() => {
+                  const insumo = insumoAConfirmar
+                  setInsumoAConfirmar(null)
+                  void handleToggleActivoInsumo(insumo)
+                }}
+                className={insumoAConfirmar.activo ? `${botonPeligroLleno} min-h-[64px]` : botonPrincipal}
               >
-                ✕
+                {insumoAConfirmar.activo ? 'Sí, inactivar' : 'Sí, activar'}
               </button>
-            </div>
-
-            <form onSubmit={handleGuardarInsumo} className="flex flex-col gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Nombre del Insumo <span className="text-rose-400">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formNombre}
-                  onChange={(e) => setFormNombre(e.target.value)}
-                  placeholder="Ej: Camarón Tigre, Carne Res, Arroz Blanco..."
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">
-                    Unidad de Medida <span className="text-rose-400">*</span>
-                  </label>
-                  <select
-                    value={formUnidad}
-                    onChange={(e) => setFormUnidad(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    {UNIDADES_DISPONIBLES.map((u) => (
-                      <option key={u} value={u}>
-                        {u === 'porcion'
-                          ? 'porcion (Porción)'
-                          : u === 'und'
-                            ? 'und (Unidad)'
-                            : u === 'g'
-                              ? 'g (Gramos)'
-                              : u === 'kg'
-                                ? 'kg (Kilogramos)'
-                                : u === 'ml'
-                                  ? 'ml (Mililitros)'
-                                  : 'l (Litros)'}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">
-                    Stock Mínimo (Alerta)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={formStockMinimo}
-                    onChange={(e) => setFormStockMinimo(e.target.value)}
-                    className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">
-                    Costo Unitario (COP)
-                  </label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    value={formCostoUnitario}
-                    onChange={(e) => setFormCostoUnitario(e.target.value)}
-                    placeholder="0"
-                    className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                {!insumoEditando && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-300 mb-1">
-                      Stock Inicial
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={formStockInicial}
-                      onChange={(e) => setFormStockInicial(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {insumoEditando && (
-                <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-bold text-white block">Estado del Insumo</span>
-                    <span className="text-[11px] text-slate-400">
-                      Inactiva el insumo si ya no se utiliza (borrado lógico)
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setFormActivo(!formActivo)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      formActivo ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-400'
-                    }`}
-                  >
-                    {formActivo ? 'Activo' : 'Inactivo'}
-                  </button>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setModalInsumoAbierto(false)}
-                  className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoInsumo}
-                  className="min-h-[44px] px-6 py-2 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white font-bold text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-blue-600/30 disabled:bg-slate-700"
-                >
-                  {guardandoInsumo ? 'Guardando...' : insumoEditando ? 'Guardar Cambios' : 'Crear Insumo'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+              <button type="button" onClick={() => setInsumoAConfirmar(null)} className={botonSecundario}>
+                No, volver
+              </button>
+            </>
+          }
+        />
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 2: MOVIMIENTO RÁPIDO (+ ENTRADA / - MERMA / AJUSTES) */}
-      {/* ========================================================================= */}
-      {modalMovimientoAbierto && insumoSeleccionadoMov && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
+      {/* ===================== CREAR / EDITAR INSUMO (SOLO ADMIN) ===================== */}
+      {modalInsumoAbierto && (
+        <Dialogo
+          titulo={insumoEditando ? 'Editar insumo' : 'Nuevo insumo'}
+          onCerrar={() => setModalInsumoAbierto(false)}
+          bloqueado={guardandoInsumo}
+          pie={
+            <button type="submit" form="form-insumo" disabled={guardandoInsumo} className={botonPrincipal}>
+              {guardandoInsumo ? 'Guardando...' : insumoEditando ? 'Guardar cambios' : 'Crear insumo'}
+            </button>
+          }
         >
-          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl text-slate-100 flex flex-col gap-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2.5">
-                <span
-                  className={`p-2 rounded-xl text-xl ${
-                    movTipo === 'entrada'
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : movTipo === 'merma'
-                        ? 'bg-rose-500/20 text-rose-400'
-                        : 'bg-amber-500/20 text-amber-400'
-                  }`}
-                >
-                  {movTipo === 'entrada' ? '📥' : movTipo === 'merma' ? '🗑️' : '⚖️'}
-                </span>
-                <div>
-                  <h3 className="text-lg font-black text-white">
-                    {movTipo === 'entrada'
-                      ? 'Registrar Entrada / Compra'
-                      : movTipo === 'merma'
-                        ? 'Registrar Merma / Baja'
-                        : 'Ajuste de Inventario'}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Insumo: <strong className="text-white font-bold">{insumoSeleccionadoMov.nombre}</strong> (Stock actual: {formatCantidad(Number(insumoSeleccionadoMov.stock_actual), insumoSeleccionadoMov.unidad)})
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalMovimientoAbierto(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
-              >
-                ✕
-              </button>
-            </div>
+          <form id="form-insumo" onSubmit={handleGuardarInsumo} className="flex flex-col gap-4">
+            <label className="font-bold">
+              Nombre
+              <input
+                type="text"
+                required
+                value={formNombre}
+                onChange={(e) => setFormNombre(e.target.value)}
+                placeholder="Ej: Carne de res"
+                className={`${campo} mt-1 font-normal`}
+              />
+            </label>
 
-            <form onSubmit={handleRegistrarMovimiento} className="flex flex-col gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                  Tipo de Operación
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setMovTipo('entrada')}
-                    className={`p-2.5 rounded-xl text-xs font-bold text-left border transition-all ${
-                      movTipo === 'entrada'
-                        ? 'bg-emerald-950/80 border-emerald-500 text-emerald-200 shadow'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    📥 Entrada (Compra)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMovTipo('merma')}
-                    className={`p-2.5 rounded-xl text-xs font-bold text-left border transition-all ${
-                      movTipo === 'merma'
-                        ? 'bg-rose-950/80 border-rose-500 text-rose-200 shadow'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    🗑️ Merma (Pérdida)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMovTipo('ajuste_positivo')}
-                    className={`p-2.5 rounded-xl text-xs font-bold text-left border transition-all ${
-                      movTipo === 'ajuste_positivo'
-                        ? 'bg-teal-950/80 border-teal-500 text-teal-200 shadow'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    ➕ Ajuste Físico (+)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMovTipo('ajuste_negativo')}
-                    className={`p-2.5 rounded-xl text-xs font-bold text-left border transition-all ${
-                      movTipo === 'ajuste_negativo'
-                        ? 'bg-amber-950/80 border-amber-500 text-amber-200 shadow'
-                        : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    ➖ Ajuste Físico (-)
-                  </button>
-                </div>
-              </div>
+            <div className="grid grid-cols-2 gap-3 items-end">
+              <label className="font-bold">
+                Se mide en
+                <select value={formUnidad} onChange={(e) => setFormUnidad(e.target.value)} className={`${campo} mt-1 font-normal`}>
+                  {UNIDADES_DISPONIBLES.map((u) => (
+                    <option key={u} value={u}>
+                      {NOMBRES_UNIDAD[u] ?? u}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-300">
-                    Cantidad ({insumoSeleccionadoMov.unidad}) <span className="text-rose-400">*</span>
-                  </label>
-                  <span className="text-[11px] text-slate-400">
-                    Soporta decimales (ej. 0.5 media porción)
-                  </span>
-                </div>
-
+              <label className="font-bold">
+                Avisar si quedan
                 <input
                   type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0"
+                  value={formStockMinimo}
+                  onChange={(e) => setFormStockMinimo(e.target.value)}
+                  className={`${campo} mt-1 font-normal`}
+                />
+              </label>
+
+              <label className="font-bold">
+                Costo por unidad
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  step="1"
+                  min="0"
+                  value={formCostoUnitario}
+                  onChange={(e) => setFormCostoUnitario(e.target.value)}
+                  placeholder="0"
+                  className={`${campo} mt-1 font-normal`}
+                />
+              </label>
+
+              {!insumoEditando && (
+                <label className="font-bold">
+                  Cuánto hay hoy
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    step="0.01"
+                    value={formStockInicial}
+                    onChange={(e) => setFormStockInicial(e.target.value)}
+                    className={`${campo} mt-1 font-normal`}
+                  />
+                </label>
+              )}
+            </div>
+
+            {insumoEditando && (
+              <Interruptor activo={formActivo} si="Activo" no="Inactivo" onCambiar={() => setFormActivo(!formActivo)} />
+            )}
+          </form>
+        </Dialogo>
+      )}
+
+      {/* ===================== ENTRADA / MERMA / AJUSTE ===================== */}
+      {modalMovimientoAbierto && insumoSeleccionadoMov && (
+        <Dialogo
+          titulo={`${tituloMovimiento}: ${insumoSeleccionadoMov.nombre}`}
+          onCerrar={() => setModalMovimientoAbierto(false)}
+          bloqueado={guardandoMovimiento}
+          pie={
+            <>
+              <p className="flex items-center justify-between gap-3">
+                <span>
+                  Hay {formatCantidad(Number(insumoSeleccionadoMov.stock_actual), insumoSeleccionadoMov.unidad)}
+                </span>
+                <strong className="text-nombre font-extrabold">
+                  Quedará{' '}
+                  {formatCantidad(
+                    Number(insumoSeleccionadoMov.stock_actual) + (sumaMovimiento ? 1 : -1) * (Number(movCantidad) || 0),
+                    insumoSeleccionadoMov.unidad
+                  )}
+                </strong>
+              </p>
+              <button
+                type="submit"
+                form="form-movimiento"
+                disabled={guardandoMovimiento}
+                className={movTipo === 'merma' ? `${botonPeligroLleno} min-h-[64px]` : botonPrincipal}
+              >
+                {guardandoMovimiento ? 'Guardando...' : `Registrar ${tituloMovimiento.toLowerCase()}`}
+              </button>
+            </>
+          }
+        >
+          <form id="form-movimiento" onSubmit={handleRegistrarMovimiento} className="flex flex-col gap-4">
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Tipo de movimiento">
+              {(
+                [
+                  ['entrada', '📥 Entrada'],
+                  ['merma', '🗑️ Merma'],
+                  ['ajuste_positivo', '➕ Ajuste: hay más'],
+                  ['ajuste_negativo', '➖ Ajuste: hay menos'],
+                ] as const
+              ).map(([valor, texto]) => (
+                <button
+                  key={valor}
+                  type="button"
+                  aria-pressed={movTipo === valor}
+                  onClick={() => setMovTipo(valor)}
+                  className={botonOpcion(movTipo === valor)}
+                >
+                  {texto}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="font-bold">
+                Cantidad ({insumoSeleccionadoMov.unidad})
+                <input
+                  type="number"
+                  inputMode="decimal"
                   step="0.01"
                   min="0.01"
                   required
                   value={movCantidad}
                   onChange={(e) => setMovCantidad(e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-800 border border-slate-700 rounded-xl text-lg font-black text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className={`${campo} mt-1 !text-titulo font-extrabold`}
                 />
-
-                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                  <span className="text-[11px] font-bold text-slate-400">Atajos rápidos:</span>
-                  <button
-                    type="button"
-                    onClick={() => sumarCantidadRapida(0.5)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-blue-400 border border-slate-700"
-                  >
-                    +0.5 (Media)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {[0.5, 1, 5, 10].map((v) => (
+                  <button key={v} type="button" onClick={() => sumarCantidadRapida(v)} className={`${botonSecundario} flex-1`}>
+                    +{v.toLocaleString('es-CO')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => sumarCantidadRapida(1)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-blue-400 border border-slate-700"
-                  >
-                    +1
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => sumarCantidadRapida(5)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-blue-400 border border-slate-700"
-                  >
-                    +5
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => sumarCantidadRapida(10)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-blue-400 border border-slate-700"
-                  >
-                    +10
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMovCantidad('1')}
-                    className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-400 border border-slate-700"
-                  >
-                    Reiniciar a 1
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Motivo obligatorio <span className="text-rose-400">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={movMotivo}
-                  onChange={(e) => setMovMotivo(e.target.value)}
-                  placeholder={
-                    movTipo === 'entrada'
-                      ? 'Ej: Compra mercado mañana, Abastecimiento distribuidor...'
-                      : movTipo === 'merma'
-                        ? 'Ej: Se dañaron 2 porciones, Desperdicio en cocción...'
-                        : 'Ej: Ajuste por conteo físico semanal...'
-                  }
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
-                />
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-between text-xs">
-                <span className="text-slate-400 font-semibold">Proyección de Stock:</span>
-                <div>
-                  <span className="text-slate-300">{insumoSeleccionadoMov.stock_actual}</span>
-                  <span className="text-slate-500 mx-1.5">➔</span>
-                  <span
-                    className={`font-black text-sm ${
-                      movTipo === 'entrada' || movTipo === 'ajuste_positivo'
-                        ? 'text-emerald-400'
-                        : 'text-amber-400'
-                    }`}
-                  >
-                    {movTipo === 'entrada' || movTipo === 'ajuste_positivo'
-                      ? Number(insumoSeleccionadoMov.stock_actual) + (Number(movCantidad) || 0)
-                      : Number(insumoSeleccionadoMov.stock_actual) - (Number(movCantidad) || 0)}{' '}
-                    {insumoSeleccionadoMov.unidad}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setModalMovimientoAbierto(false)}
-                  className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoMovimiento}
-                  className={`min-h-[44px] px-6 py-2 active:scale-95 text-white font-bold text-xs sm:text-sm rounded-xl transition-all shadow-lg disabled:bg-slate-700 disabled:cursor-not-allowed ${
-                    movTipo === 'entrada'
-                      ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30'
-                      : movTipo === 'merma'
-                        ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-600/30'
-                        : 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/30'
-                  }`}
-                >
-                  {guardandoMovimiento ? 'Procesando...' : 'Confirmar Movimiento'}
+                ))}
+                <button type="button" onClick={() => setMovCantidad('1')} className={botonSecundario}>
+                  Volver a 1
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
+            </div>
+
+            <label className="font-bold">
+              Motivo
+              <input
+                type="text"
+                required
+                value={movMotivo}
+                onChange={(e) => setMovMotivo(e.target.value)}
+                placeholder={movTipo === 'entrada' ? 'Ej: Compra del mercado' : movTipo === 'merma' ? 'Ej: Se dañó' : 'Ej: Conteo semanal'}
+                className={`${campo} mt-1 font-normal`}
+              />
+            </label>
+          </form>
+        </Dialogo>
       )}
 
-      {/* ========================================================================= */}
-      {/* MODAL 3: CREAR / EDITAR PLATO Y SU RECETA (EXCLUSIVO ADMIN) */}
-      {/* ========================================================================= */}
+      {/* ===================== CREAR / EDITAR PLATO Y RECETA (SOLO ADMIN) ===================== */}
       {modalPlatoAbierto && isAdmin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto animate-in fade-in duration-200"
+        <Dialogo
+          titulo={platoEditando ? `Editar ${platoEditando.nombre}` : 'Nuevo plato'}
+          onCerrar={() => setModalPlatoAbierto(false)}
+          bloqueado={guardandoPlato}
+          pie={
+            <button
+              type="submit"
+              form="form-plato"
+              disabled={
+                guardandoPlato ||
+                !formPlatoNombre.trim() ||
+                !formPlatoCategoriaId ||
+                !formPlatoPrecio ||
+                isNaN(Number(formPlatoPrecio)) ||
+                Number(formPlatoPrecio) <= 0
+              }
+              className={botonPrincipal}
+            >
+              {guardandoPlato ? 'Guardando...' : 'Guardar plato'}
+            </button>
+          }
         >
-          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-2xl w-full p-5 sm:p-7 shadow-2xl text-slate-100 flex flex-col gap-5 my-auto max-h-[92vh] overflow-y-auto">
-            {/* Cabecera del modal */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-3">
-                <span className="p-2.5 bg-emerald-500/20 text-emerald-400 rounded-2xl text-2xl">
-                  🍽️
-                </span>
-                <div>
-                  <h3 className="text-xl font-black text-white">
-                    {platoEditando ? `Editar Plato: ${platoEditando.nombre}` : 'Nuevo Plato y su Receta'}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Configura el precio, categoría y las materias primas que descuenta al venderse
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalPlatoAbierto(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
-              >
-                ✕
-              </button>
-            </div>
+          <form id="form-plato" onSubmit={handleGuardarPlato} className="flex flex-col gap-4">
+            <label className="font-bold">
+              Nombre
+              <input
+                type="text"
+                required
+                value={formPlatoNombre}
+                onChange={(e) => setFormPlatoNombre(e.target.value)}
+                placeholder="Ej: Cazuela de mariscos"
+                className={`${campo} mt-1 font-normal`}
+              />
+            </label>
 
-            <form onSubmit={handleGuardarPlato} className="flex flex-col gap-5">
-              {/* SECCIÓN 1: DATOS DEL PLATO */}
-              <div className="p-4 rounded-2xl bg-slate-800/60 border border-slate-700/80 flex flex-col gap-4">
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                  <span>📌</span>
-                  <span>Datos Generales del Plato</span>
-                </h4>
+            <label className="font-bold">
+              Precio
+              <input
+                type="number"
+                inputMode="numeric"
+                step="100"
+                min="100"
+                required
+                value={formPlatoPrecio}
+                onChange={(e) => setFormPlatoPrecio(e.target.value)}
+                placeholder="Ej: 35000"
+                className={`${campo} mt-1 !text-titulo font-extrabold !text-emerald-800`}
+              />
+            </label>
 
-                {/* Nombre */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">
-                    Nombre del Plato <span className="text-rose-400">*</span>
-                  </label>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="plato-categoria" className="font-bold">Categoría</label>
+              {mostrarCrearCategoria ? (
+                <div className="flex gap-2">
                   <input
+                    id="plato-categoria"
                     type="text"
-                    required
-                    value={formPlatoNombre}
-                    onChange={(e) => setFormPlatoNombre(e.target.value)}
-                    placeholder="Ej: Cazuela de Mariscos, Carne Asada con Patacón..."
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 font-semibold"
+                    value={nuevaCatNombre}
+                    onChange={(e) => setNuevaCatNombre(e.target.value)}
+                    placeholder="Nueva categoría"
+                    className={campo}
                   />
-                </div>
-
-                {/* Categoría con botón rápido de "+ Nueva categoría" */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-bold text-slate-300">
-                      Categoría <span className="text-rose-400">*</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setMostrarCrearCategoria(!mostrarCrearCategoria)}
-                      className="text-xs font-bold text-blue-400 hover:text-blue-300 underline"
-                    >
-                      {mostrarCrearCategoria ? 'Cancelar nueva categoría' : '+ Nueva categoría'}
-                    </button>
-                  </div>
-
-                  {mostrarCrearCategoria ? (
-                    <div className="p-3 rounded-xl bg-slate-900 border border-blue-500/40 flex items-center gap-2 animate-in fade-in">
-                      <input
-                        type="text"
-                        value={nuevaCatNombre}
-                        onChange={(e) => setNuevaCatNombre(e.target.value)}
-                        placeholder="Nombre de la nueva categoría..."
-                        className="flex-1 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleCrearCategoriaRapida}
-                        disabled={guardandoCategoria || !nuevaCatNombre.trim()}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold disabled:bg-slate-700"
-                      >
-                        {guardandoCategoria ? 'Creando...' : 'Crear'}
-                      </button>
-                    </div>
-                  ) : (
-                    <select
-                      required
-                      value={formPlatoCategoriaId}
-                      onChange={(e) => setFormPlatoCategoriaId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      <option value="">-- Selecciona una categoría --</option>
-                      {categorias.map((cat) => (
-                        <option key={cat.id} value={cat.id}>
-                          {cat.nombre}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-
-                {/* Precio y Nota Informativa */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-300 mb-1">
-                    Precio de Venta en Pesos (COP) <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="100"
-                    min="100"
-                    required
-                    value={formPlatoPrecio}
-                    onChange={(e) => setFormPlatoPrecio(e.target.value)}
-                    placeholder="Ej: 35000"
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-lg font-black text-emerald-400 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <div className="mt-1.5 flex items-start gap-1.5 text-[11px] text-slate-400">
-                    <span className="text-blue-400 font-bold">ℹ️</span>
-                    <span>
-                      Nota: Cambiar el precio solo aplica a pedidos nuevos; las ventas pasadas conservan su precio histórico.
-                    </span>
-                  </div>
-                </div>
-
-                {/* Envase por defecto cuando el plato se pide "Para llevar" */}
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                      <span>🥡</span>
-                      <span>Recipiente / Envase por defecto (Para llevar)</span>
-                    </label>
-                    {!migracionEnvasesPendiente && (
-                      <button
-                        type="button"
-                        onClick={() => setMostrarCrearEnvaseRapido(!mostrarCrearEnvaseRapido)}
-                        className="text-xs font-bold text-amber-400 hover:text-amber-300 underline"
-                      >
-                        {mostrarCrearEnvaseRapido ? 'Cancelar nuevo envase' : '+ Crear tipo de envase'}
-                      </button>
-                    )}
-                  </div>
-
-                  {mostrarCrearEnvaseRapido ? (
-                    <div className="p-3 rounded-xl bg-slate-900 border border-amber-500/40 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 animate-in fade-in">
-                      <input
-                        type="text"
-                        value={nuevoEnvaseRapidoNombre}
-                        onChange={(e) => setNuevoEnvaseRapidoNombre(e.target.value)}
-                        placeholder="Tipo (ej. Porta sopa, Bandeja...)"
-                        className="flex-1 px-3 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none"
-                      />
-                      <div className="relative w-full sm:w-32">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">
-                          $
-                        </span>
-                        <input
-                          type="number"
-                          step="100"
-                          min="0"
-                          value={nuevoEnvaseRapidoPrecio}
-                          onChange={(e) => setNuevoEnvaseRapidoPrecio(e.target.value)}
-                          placeholder="1000"
-                          className="w-full pl-6 pr-2 py-1.5 bg-slate-800 border border-slate-700 rounded-lg text-xs text-amber-300 font-bold focus:outline-none"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleCrearEnvaseRapido()}
-                        disabled={guardandoEnvaseRapido || !nuevoEnvaseRapidoNombre.trim()}
-                        className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-bold disabled:bg-slate-700"
-                      >
-                        {guardandoEnvaseRapido ? 'Creando...' : 'Guardar'}
-                      </button>
-                    </div>
-                  ) : (
-                    <select
-                      value={formPlatoEnvaseId}
-                      onChange={(e) => setFormPlatoEnvaseId(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-sm text-white font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    >
-                      <option value="">-- Sin adicional de envase ($0) --</option>
-                      {envases
-                        .filter((e) => e.activo || String(e.id) === formPlatoEnvaseId)
-                        .map((e) => (
-                          <option key={e.id} value={e.id}>
-                            {e.nombre} (+{formatPrice(Number(e.precio_adicional) || 0)})
-                            {!e.activo ? ' [Inactivo]' : ''}
-                          </option>
-                        ))}
-                    </select>
-                  )}
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Cuando este plato se marque &quot;Para llevar&quot; en el pedido o en la cuenta, se sumará automáticamente el valor de este recipiente.
-                  </p>
-                </div>
-
-                {gruposOpciones.length > 0 && (
-                  <div>
-                    <p className="text-xs font-bold text-slate-300 mb-1.5">¿Qué debe preguntar el mesero al pedirlo?</p>
-                    <div className="flex flex-wrap gap-2">
-                      {gruposOpciones.map((g) => {
-                        const activa = formPlatoOpciones.includes(g.id)
-                        return (
-                          <button
-                            key={g.id}
-                            type="button"
-                            aria-pressed={activa}
-                            onClick={() =>
-                              setFormPlatoOpciones((prev) => (activa ? prev.filter((x) => x !== g.id) : [...prev, g.id]))
-                            }
-                            className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-left text-sm font-bold ${
-                              activa ? 'bg-blue-600 border-blue-400 text-white' : 'bg-slate-900 border-slate-700 text-slate-300'
-                            }`}
-                          >
-                            {activa ? '✓ ' : ''}
-                            {g.nombre}
-                            <span className="block text-xs font-normal">{g.opciones.join(', ')}</span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Switch Disponible para la venta */}
-                <div className="p-3 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-bold text-white block">Disponible para la venta</span>
-                    <span className="text-[11px] text-slate-400">
-                      Si está apagado, saldrá marcado como "Agotado" en toma de pedidos
-                    </span>
-                  </div>
                   <button
                     type="button"
-                    onClick={() => setFormPlatoDisponible(!formPlatoDisponible)}
-                    className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors focus:outline-none ${
-                      formPlatoDisponible ? 'bg-emerald-600' : 'bg-slate-700'
-                    }`}
+                    onClick={handleCrearCategoriaRapida}
+                    disabled={guardandoCategoria || !nuevaCatNombre.trim()}
+                    className={`${botonElegido} shrink-0 disabled:!bg-slate-200 disabled:!border-slate-200 disabled:!text-slate-700`}
                   >
-                    <span
-                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
-                        formPlatoDisponible ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
+                    {guardandoCategoria ? 'Creando...' : 'Crear'}
                   </button>
                 </div>
-              </div>
-
-              {/* SECCIÓN 2: INSUMOS QUE CONSUME ESTE PLATO (RECETA) */}
-              <div className="p-4 rounded-2xl bg-slate-800/60 border border-slate-700/80 flex flex-col gap-3">
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                    <span>🍲</span>
-                    <span>Insumos que consume este plato (Receta)</span>
-                  </h4>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Se descontarán de bodega automáticamente cada vez que se pida este plato.
-                  </p>
-                </div>
-
-                {/* Lista dinámica de insumos */}
-                <div className="flex flex-col gap-3">
-                  {formFilasReceta.length === 0 ? (
-                    <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center gap-2.5 text-center sm:text-left">
-                      <span className="text-base text-slate-500">ℹ️</span>
-                      <p className="text-xs text-slate-400 font-medium">
-                        Este plato no tiene insumos asignados todavía
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
-                      {formFilasReceta.map((fila, index) => {
-                        const insumoActual = insumosMap.get(Number(fila.insumo_id))
-                        const costoSubtotal =
-                          Number(fila.cantidad || 0) * Number(insumoActual?.costo_unitario || 0)
-
-                        return (
-                          <div
-                            key={index}
-                            className="p-3 rounded-2xl bg-slate-900 border border-slate-700/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 transition-all hover:border-slate-600"
-                          >
-                            {/* Selector de Insumo */}
-                            <div className="flex-1">
-                              <label className="text-[10px] text-slate-400 font-bold block mb-1">
-                                Insumo #{index + 1}
-                              </label>
-                              <select
-                                value={fila.insumo_id}
-                                onChange={(e) =>
-                                  actualizarFilaReceta(index, 'insumo_id', e.target.value)
-                                }
-                                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs font-bold text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                              >
-                                <option value="">-- Seleccionar insumo --</option>
-                                {insumos
-                                  .filter(
-                                    (ins) =>
-                                      ins.activo || String(ins.id) === String(fila.insumo_id)
-                                  )
-                                  .map((ins) => {
-                                    const yaSeleccionado = formFilasReceta.some(
-                                      (f, i) =>
-                                        i !== index && String(f.insumo_id) === String(ins.id)
-                                    )
-                                    return (
-                                      <option
-                                        key={ins.id}
-                                        value={ins.id}
-                                        disabled={yaSeleccionado}
-                                      >
-                                        {ins.nombre} ({ins.unidad})
-                                        {yaSeleccionado ? ' — (Ya seleccionado)' : ''}
-                                      </option>
-                                    )
-                                  })}
-                              </select>
-                            </div>
-
-                            {/* Controles de Cantidad, Costo y Eliminar */}
-                            <div className="flex items-end justify-between sm:justify-end gap-2.5">
-                              <div className="w-28">
-                                <label className="text-[10px] text-slate-400 font-bold block mb-1">
-                                  Cant. {insumoActual ? `(${insumoActual.unidad})` : ''}
-                                </label>
-                                <input
-                                  type="number"
-                                  step="0.01"
-                                  min="0.01"
-                                  placeholder="Cant."
-                                  value={fila.cantidad}
-                                  onChange={(e) =>
-                                    actualizarFilaReceta(index, 'cantidad', e.target.value)
-                                  }
-                                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs font-black text-emerald-400 text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                />
-                              </div>
-
-                              {costoSubtotal > 0 && (
-                                <div className="text-right pb-2 min-w-[70px]">
-                                  <span className="text-[11px] font-bold text-amber-300 block">
-                                    {formatPrice(costoSubtotal)}
-                                  </span>
-                                </div>
-                              )}
-
-                              <button
-                                type="button"
-                                onClick={() => eliminarFilaReceta(index)}
-                                title="Eliminar insumo"
-                                aria-label="Remover insumo"
-                                className="h-9 w-9 bg-rose-600/20 hover:bg-rose-600 active:scale-95 text-rose-400 hover:text-white font-bold text-sm flex items-center justify-center rounded-xl border border-rose-500/40 transition-all shadow-sm shrink-0 mb-0.5"
-                              >
-                                🗑️
-                              </button>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-
-                  {/* Botón siempre visible: Justo debajo de las filas */}
-                  <button
-                    type="button"
-                    onClick={agregarFilaReceta}
-                    className="w-full py-2.5 px-4 bg-slate-800/90 hover:bg-slate-700 text-blue-400 hover:text-blue-300 border border-dashed border-blue-500/40 hover:border-blue-400 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.99]"
-                  >
-                    <span className="text-base leading-none font-black">+</span>
-                    <span>Agregar otro insumo</span>
-                  </button>
-                </div>
-
-                {/* Barra de Resumen Financiero dentro del modal */}
-                <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-between flex-wrap gap-2 text-xs">
-                  <div>
-                    <span className="text-slate-400 block font-semibold">Costo Total Insumos:</span>
-                    <strong className="text-amber-300 text-sm font-extrabold">
-                      {formatPrice(costoTotalEstimadoModal)}
-                    </strong>
-                  </div>
-
-                  <div>
-                    <span className="text-slate-400 block font-semibold">Precio de Venta:</span>
-                    <strong className="text-emerald-400 text-sm font-extrabold">
-                      {formatPrice(Number(formPlatoPrecio) || 0)}
-                    </strong>
-                  </div>
-
-                  <div>
-                    <span className="text-slate-400 block font-semibold">Margen Bruto Estimado:</span>
-                    <strong className="text-blue-400 text-sm font-extrabold">
-                      {Number(formPlatoPrecio) > 0
-                        ? `${Math.max(
-                            0,
-                            ((Number(formPlatoPrecio) - costoTotalEstimadoModal) /
-                              Number(formPlatoPrecio)) *
-                              100
-                          ).toFixed(0)}% (${formatPrice(
-                            Math.max(0, Number(formPlatoPrecio) - costoTotalEstimadoModal)
-                          )})`
-                        : '-'}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* Botones de acción del modal */}
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setModalPlatoAbierto(false)}
-                  className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300"
+              ) : (
+                <select
+                  id="plato-categoria"
+                  required
+                  value={formPlatoCategoriaId}
+                  onChange={(e) => setFormPlatoCategoriaId(e.target.value)}
+                  className={campo}
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    guardandoPlato ||
-                    !formPlatoNombre.trim() ||
-                    !formPlatoCategoriaId ||
-                    !formPlatoPrecio ||
-                    isNaN(Number(formPlatoPrecio)) ||
-                    Number(formPlatoPrecio) <= 0
-                  }
-                  className="min-h-[44px] px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-extrabold text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-emerald-600/30 disabled:bg-slate-700 disabled:text-slate-400 disabled:cursor-not-allowed flex items-center gap-2"
-                >
-                  {guardandoPlato ? (
-                    <span>Guardando Plato y Receta...</span>
-                  ) : (
-                    <span>💾 Guardar Plato y Receta</span>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* MODAL 4: CREAR / EDITAR ENVASE / RECIPIENTE (EXCLUSIVO ADMIN) */}
-      {/* ========================================================================= */}
-      {modalEnvaseAbierto && isAdmin && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200"
-        >
-          <div className="bg-slate-900 border-2 border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl text-slate-100 flex flex-col gap-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2.5">
-                <span className="p-2 bg-amber-500/20 text-amber-400 rounded-xl text-xl">🥡</span>
-                <div>
-                  <h3 className="text-lg font-black text-white">
-                    {envaseEditando ? 'Editar Recipiente / Envase' : 'Nuevo Tipo de Recipiente'}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Define el tipo de envase y el valor adicional cuando el plato es para llevar
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalEnvaseAbierto(false)}
-                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center"
-              >
-                ✕
+                  <option value="">Elige la categoría</option>
+                  {categorias.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.nombre}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button type="button" onClick={() => setMostrarCrearCategoria(!mostrarCrearCategoria)} className={`${botonSecundario} self-start`}>
+                {mostrarCrearCategoria ? 'Volver a la lista' : '+ Nueva categoría'}
               </button>
             </div>
 
-            <form onSubmit={handleGuardarEnvase} className="flex flex-col gap-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Tipo / Nombre del Recipiente <span className="text-rose-400">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formEnvaseNombre}
-                  onChange={(e) => setFormEnvaseNombre(e.target.value)}
-                  placeholder="Ej: Porta sopa, Porta bandeja, Envase plástico..."
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Descripción (Opcional)
-                </label>
-                <input
-                  type="text"
-                  value={formEnvaseDescripcion}
-                  onChange={(e) => setFormEnvaseDescripcion(e.target.value)}
-                  placeholder="Ej: Para sopas, cazuelas y sancochos / Para secos y asados..."
-                  className="w-full px-3.5 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Valor Adicional en Pesos (COP) <span className="text-rose-400">*</span>
-                </label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-400 font-bold">
-                    $
-                  </span>
+            <div className="flex flex-col gap-2">
+              <label htmlFor="plato-envase" className="font-bold">🥡 Envase para llevar</label>
+              {mostrarCrearEnvaseRapido ? (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="plato-envase"
+                    type="text"
+                    value={nuevoEnvaseRapidoNombre}
+                    onChange={(e) => setNuevoEnvaseRapidoNombre(e.target.value)}
+                    placeholder="Ej: Porta sopa"
+                    className={campo}
+                  />
                   <input
                     type="number"
+                    inputMode="numeric"
+                    aria-label="Precio del envase"
                     step="100"
                     min="0"
-                    required
-                    value={formEnvasePrecio}
-                    onChange={(e) => setFormEnvasePrecio(e.target.value)}
+                    value={nuevoEnvaseRapidoPrecio}
+                    onChange={(e) => setNuevoEnvaseRapidoPrecio(e.target.value)}
                     placeholder="1000"
-                    className="w-full pl-8 pr-4 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-lg font-black text-amber-300 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    className={`${campo} sm:!w-36`}
                   />
-                </div>
-                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                  <span className="text-[11px] font-bold text-slate-400">Valores rápidos:</span>
-                  {[500, 1000, 1500, 2000, 2500, 3000].map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setFormEnvasePrecio(String(val))}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
-                        Number(formEnvasePrecio) === val
-                          ? 'bg-amber-600 text-white border-amber-400'
-                          : 'bg-slate-800 text-amber-300 border-slate-700 hover:bg-slate-700'
-                      }`}
-                    >
-                      {formatPrice(val)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {envaseEditando && (
-                <div className="p-3 rounded-xl bg-slate-800/80 border border-slate-700 flex items-center justify-between">
-                  <div>
-                    <span className="text-xs font-bold text-white block">Estado del Recipiente</span>
-                    <span className="text-[11px] text-slate-400">
-                      Si lo inactivas, no se cobrará en nuevos pedidos
-                    </span>
-                  </div>
                   <button
                     type="button"
-                    onClick={() => setFormEnvaseActivo(!formEnvaseActivo)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      formEnvaseActivo ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-400'
-                    }`}
+                    onClick={() => void handleCrearEnvaseRapido()}
+                    disabled={guardandoEnvaseRapido || !nuevoEnvaseRapidoNombre.trim()}
+                    className={`${botonElegido} shrink-0 disabled:!bg-slate-200 disabled:!border-slate-200 disabled:!text-slate-700`}
                   >
-                    {formEnvaseActivo ? 'Activo' : 'Inactivo'}
+                    {guardandoEnvaseRapido ? 'Creando...' : 'Crear envase'}
                   </button>
                 </div>
+              ) : (
+                <select id="plato-envase" value={formPlatoEnvaseId} onChange={(e) => setFormPlatoEnvaseId(e.target.value)} className={campo}>
+                  <option value="">Sin envase</option>
+                  {envases
+                    .filter((e) => e.activo || String(e.id) === formPlatoEnvaseId)
+                    .map((e) => (
+                      <option key={e.id} value={e.id}>
+                        {e.nombre} (+{formatPrice(Number(e.precio_adicional) || 0)})
+                        {!e.activo ? ' [Inactivo]' : ''}
+                      </option>
+                    ))}
+                </select>
               )}
+              {!migracionEnvasesPendiente && (
+                <button type="button" onClick={() => setMostrarCrearEnvaseRapido(!mostrarCrearEnvaseRapido)} className={`${botonSecundario} self-start`}>
+                  {mostrarCrearEnvaseRapido ? 'Volver a la lista' : '+ Nuevo envase'}
+                </button>
+              )}
+            </div>
 
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setModalEnvaseAbierto(false)}
-                  className="min-h-[44px] px-5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={guardandoEnvase}
-                  className="min-h-[44px] px-6 py-2 bg-amber-600 hover:bg-amber-500 active:scale-95 text-white font-extrabold text-xs sm:text-sm rounded-xl transition-all shadow-lg shadow-amber-600/30 disabled:bg-slate-700"
-                >
-                  {guardandoEnvase
-                    ? 'Guardando...'
-                    : envaseEditando
-                      ? 'Guardar Cambios'
-                      : 'Crear Envase'}
-                </button>
+            {gruposOpciones.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <p className="font-bold">¿Qué debe preguntar el mesero al pedirlo?</p>
+                <div className="flex flex-wrap gap-2">
+                  {gruposOpciones.map((g) => {
+                    const activa = formPlatoOpciones.includes(g.id)
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        aria-pressed={activa}
+                        onClick={() =>
+                          setFormPlatoOpciones((prev) => (activa ? prev.filter((x) => x !== g.id) : [...prev, g.id]))
+                        }
+                        className={`${botonOpcion(activa)} flex-col !gap-0 !items-start !text-left py-1`}
+                      >
+                        <span>
+                          {activa ? '✓ ' : ''}
+                          {g.nombre}
+                        </span>
+                        <span className="text-min font-normal">{g.opciones.join(', ')}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
-            </form>
-          </div>
-        </div>
+            )}
+
+            <Interruptor
+              activo={formPlatoDisponible}
+              si="Disponible para vender"
+              no="Agotado"
+              onCambiar={() => setFormPlatoDisponible(!formPlatoDisponible)}
+            />
+
+            <div className="flex flex-col gap-3 border-t border-slate-300 pt-4">
+              <h3 className="text-nombre font-extrabold">Receta: lo que gasta del inventario</h3>
+
+              {formFilasReceta.map((fila, index) => {
+                const insumoActual = insumosMap.get(Number(fila.insumo_id))
+                const costoSubtotal = Number(fila.cantidad || 0) * Number(insumoActual?.costo_unitario || 0)
+
+                return (
+                  <div key={index} className="flex flex-col gap-2 border-b border-slate-300 pb-3">
+                    <select
+                      aria-label={`Insumo ${index + 1}`}
+                      value={fila.insumo_id}
+                      onChange={(e) => actualizarFilaReceta(index, 'insumo_id', e.target.value)}
+                      className={campo}
+                    >
+                      <option value="">Elige el insumo</option>
+                      {insumos
+                        .filter((ins) => ins.activo || String(ins.id) === String(fila.insumo_id))
+                        .map((ins) => {
+                          const yaSeleccionado = formFilasReceta.some(
+                            (f, i) => i !== index && String(f.insumo_id) === String(ins.id)
+                          )
+                          return (
+                            <option key={ins.id} value={ins.id} disabled={yaSeleccionado}>
+                              {ins.nombre} ({ins.unidad}){yaSeleccionado ? ' — ya está' : ''}
+                            </option>
+                          )
+                        })}
+                    </select>
+                    <div className="flex items-end justify-between gap-3">
+                      <label className="w-32 text-min font-bold">
+                        Cantidad{insumoActual ? ` (${insumoActual.unidad})` : ''}
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          step="0.01"
+                          min="0.01"
+                          value={fila.cantidad}
+                          onChange={(e) => actualizarFilaReceta(index, 'cantidad', e.target.value)}
+                          className={`${campo} mt-1 font-normal`}
+                        />
+                      </label>
+                      <span className="self-center text-min">{costoSubtotal > 0 ? formatPrice(costoSubtotal) : ''}</span>
+                      <button type="button" onClick={() => eliminarFilaReceta(index)} className={botonPeligro}>
+                        🗑️ Quitar
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+
+              <button type="button" onClick={agregarFilaReceta} className={botonSecundario}>
+                + Agregar insumo
+              </button>
+
+              {formFilasReceta.length > 0 && (
+                <p className="flex flex-wrap justify-between gap-2">
+                  <span>
+                    Cuesta <strong>{formatPrice(costoTotalEstimadoModal)}</strong>
+                  </span>
+                  <span>
+                    Ganancia{' '}
+                    <strong className={dinero}>
+                      {Number(formPlatoPrecio) > 0
+                        ? `${formatPrice(Math.max(0, Number(formPlatoPrecio) - costoTotalEstimadoModal))} (${Math.max(
+                            0,
+                            ((Number(formPlatoPrecio) - costoTotalEstimadoModal) / Number(formPlatoPrecio)) * 100
+                          ).toFixed(0)}%)`
+                        : '-'}
+                    </strong>
+                  </span>
+                </p>
+              )}
+            </div>
+          </form>
+        </Dialogo>
+      )}
+
+      {/* ===================== CREAR / EDITAR ENVASE (SOLO ADMIN) ===================== */}
+      {modalEnvaseAbierto && isAdmin && (
+        <Dialogo
+          titulo={envaseEditando ? 'Editar envase' : 'Nuevo envase'}
+          onCerrar={() => setModalEnvaseAbierto(false)}
+          bloqueado={guardandoEnvase}
+          pie={
+            <button type="submit" form="form-envase" disabled={guardandoEnvase} className={botonPrincipal}>
+              {guardandoEnvase ? 'Guardando...' : envaseEditando ? 'Guardar cambios' : 'Crear envase'}
+            </button>
+          }
+        >
+          <form id="form-envase" onSubmit={handleGuardarEnvase} className="flex flex-col gap-4">
+            <label className="font-bold">
+              Nombre
+              <input
+                type="text"
+                required
+                value={formEnvaseNombre}
+                onChange={(e) => setFormEnvaseNombre(e.target.value)}
+                placeholder="Ej: Porta sopa"
+                className={`${campo} mt-1 font-normal`}
+              />
+            </label>
+
+            <label className="font-bold">
+              Descripción (opcional)
+              <input
+                type="text"
+                value={formEnvaseDescripcion}
+                onChange={(e) => setFormEnvaseDescripcion(e.target.value)}
+                placeholder="Ej: Para sopas y cazuelas"
+                className={`${campo} mt-1 font-normal`}
+              />
+            </label>
+
+            <div className="flex flex-col gap-2">
+              <label className="font-bold">
+                Cuánto se cobra
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  step="100"
+                  min="0"
+                  required
+                  value={formEnvasePrecio}
+                  onChange={(e) => setFormEnvasePrecio(e.target.value)}
+                  placeholder="1000"
+                  className={`${campo} mt-1 !text-titulo font-extrabold !text-emerald-800`}
+                />
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {[500, 1000, 1500, 2000, 2500, 3000].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={Number(formEnvasePrecio) === val}
+                    onClick={() => setFormEnvasePrecio(String(val))}
+                    className={botonOpcion(Number(formEnvasePrecio) === val)}
+                  >
+                    {formatPrice(val)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {envaseEditando && (
+              <Interruptor
+                activo={formEnvaseActivo}
+                si="Activo"
+                no="Inactivo: no se cobra"
+                onCambiar={() => setFormEnvaseActivo(!formEnvaseActivo)}
+              />
+            )}
+          </form>
+        </Dialogo>
       )}
     </div>
   )

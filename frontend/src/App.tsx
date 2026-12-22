@@ -13,7 +13,7 @@ import Inventario from './screens/Inventario'
 import Personal from './screens/Personal'
 import PanelDueno from './screens/PanelDueno'
 import Ajustes from './screens/Ajustes'
-import { avisoAtencion, avisoOk, botonSecundario } from './lib/estilos'
+import { avisoAtencion, avisoOk, botonSecundario, panel } from './lib/estilos'
 
 const SECCIONES = {
   panel: { icono: '📊', texto: 'Panel' },
@@ -69,8 +69,6 @@ function MainContent() {
   const seccionActual: Seccion = vista === 'tomar-pedido' || vista === 'resumen' ? 'mapa' : vista
   // Al atender una mesa en el celular se quita todo lo demás de la pantalla
   const enfocado = vista === 'tomar-pedido' || vista === 'resumen'
-  // Mesas, pedido y cuenta ya usan el diseño claro; las demás pantallas siguen oscuras
-  const clara = vista === 'mapa' || enfocado
 
   const enBarra = secciones.length > 5 ? secciones.slice(0, 4) : secciones
   const enMas = secciones.slice(enBarra.length)
@@ -118,7 +116,7 @@ function MainContent() {
         </button>
       </header>
 
-      <main className={`flex-1 ${clara ? '' : 'bg-slate-900 text-slate-100 [color-scheme:dark]'} ${enfocado || secciones.length === 1 ? 'pb-6' : 'pb-24 lg:pb-8'}`}>
+      <main className={`flex-1 ${enfocado || secciones.length === 1 ? 'pb-6' : 'pb-24 lg:pb-8'}`}>
         {vista === 'mapa' && (
           <MapaMesas
             onSelectMesa={(id, estado, numero) => {
@@ -167,7 +165,7 @@ function MainContent() {
 
         {puedeImprimir && (vista === 'caja' || imprimeSiempre) && (
           <div hidden={vista !== 'caja'}>
-            <label className="max-w-5xl mx-auto mt-4 px-4 flex items-center gap-3 text-left text-sm text-slate-200">
+            <label className={`${panel} max-w-5xl mx-3 sm:mx-auto mt-4 flex items-center gap-3 p-3 text-left text-min`}>
               <input
                 type="checkbox"
                 checked={imprimeSiempre}
@@ -175,7 +173,7 @@ function MainContent() {
                   setImprimeSiempre(e.target.checked)
                   localStorage.setItem(CLAVE_IMPRIME, e.target.checked ? '1' : '0')
                 }}
-                className="w-6 h-6 shrink-0"
+                className="w-7 h-7 shrink-0"
               />
               <span>
                 <strong>Este es el equipo de la impresora.</strong> Sigue imprimiendo comandas aunque pases a otra pantalla. Actívalo solo en el computador de caja.

@@ -4,6 +4,8 @@ import { mensajeDeError } from '../../lib/errors'
 import { sincronizarOpciones } from '../../lib/opciones'
 import { supabase } from '../../lib/supabase'
 import type { GrupoOpciones, Producto } from '../../types/database'
+import Dialogo from '../ui/Dialogo'
+import { avisoError, botonElegido, botonPrincipal, botonSecundario, campo, marcaNota, panel } from '../../lib/estilos'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any
@@ -89,23 +91,23 @@ export const OpcionesPlatos: React.FC<{ productos: Producto[]; onCambio: () => v
   const alternarPlatos = (ids: number[], marcar: boolean) =>
     setForm((f) => f && { ...f, platos: marcar ? [...new Set([...f.platos, ...ids])] : f.platos.filter((x) => !ids.includes(x)) })
 
+  const casilla = 'w-7 h-7 shrink-0 accent-blue-800'
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <p className="text-sm text-slate-300 max-w-xl">
-          Preguntas que le salen al mesero al pedir un plato, como el término de la carne. La respuesta se imprime en la comanda.
-        </p>
-        <button type="button" onClick={() => { setError(null); setForm(VACIO) }} className="min-h-[44px] px-4 rounded-xl bg-blue-600 text-white text-sm font-bold">
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <p>Lo que se le pregunta al mesero al pedir un plato.</p>
+        <button type="button" onClick={() => { setError(null); setForm(VACIO) }} className={botonElegido}>
           + Nueva opción
         </button>
       </div>
 
-      {error && !form && <p role="alert" className="p-3 rounded-xl bg-rose-950 border border-rose-600 text-rose-200 text-sm">{error}</p>}
-      {grupos === null && <p className="text-sm text-slate-400">Cargando...</p>}
+      {error && !form && <p role="alert" className={avisoError}>⚠ {error}</p>}
+      {grupos === null && <p>Cargando...</p>}
       {grupos?.length === 0 && !error && (
-        <div className="p-6 rounded-2xl bg-slate-800/60 border border-slate-700 text-center">
-          <p className="text-slate-200 mb-3">Todavía no hay opciones. Empieza por la más común:</p>
-          <button type="button" onClick={() => setForm(TERMINO)} className="min-h-[44px] px-4 rounded-xl bg-slate-700 text-white text-sm font-bold">
+        <div className={`${panel} flex flex-col items-center gap-3 p-6 text-center`}>
+          <p className="text-nombre font-bold">Todavía no hay opciones</p>
+          <button type="button" onClick={() => setForm(TERMINO)} className={botonSecundario}>
             🥩 Crear término de la carne
           </button>
         </div>
@@ -117,14 +119,18 @@ export const OpcionesPlatos: React.FC<{ productos: Producto[]; onCambio: () => v
             key={g.id}
             type="button"
             onClick={() => { setError(null); setForm({ ...g, opciones: g.opciones.join('\n') }) }}
-            className={`p-4 rounded-2xl bg-slate-800 border border-slate-700 hover:border-slate-500 text-left ${g.activo ? '' : 'opacity-60'}`}
+            className={`${panel} flex min-h-[96px] flex-col gap-2 p-4 text-left ${g.activo ? '' : '!bg-slate-100'}`}
           >
-            <span className="flex justify-between gap-2">
-              <strong className="text-white">{g.nombre}</strong>
-              <span className="text-xs text-slate-400">{g.activo ? `${g.platos.length} platos` : 'Desactivada'}</span>
+            <span className="flex flex-wrap justify-between gap-2">
+              <strong className="text-nombre font-extrabold">{g.nombre}</strong>
+              {g.activo ? (
+                <span className="text-min">{g.platos.length} plato{g.platos.length === 1 ? '' : 's'}</span>
+              ) : (
+                <span className="rounded-lg bg-slate-800 px-2 text-min font-bold text-white">Desactivada</span>
+              )}
             </span>
-            <span className="block text-sm text-slate-300 mt-1">{g.opciones.join(' · ')}</span>
-            <span className="block text-xs text-slate-400 mt-1">
+            <span><span className={marcaNota}>{g.opciones.join(' · ')}</span></span>
+            <span className="text-min">
               {g.obligatorio ? 'Obligatoria' : 'Opcional'}, {g.multiple ? 'varias respuestas' : 'una respuesta'}
             </span>
           </button>
@@ -132,63 +138,64 @@ export const OpcionesPlatos: React.FC<{ productos: Producto[]; onCambio: () => v
       </div>
 
       {form && (
-        <div role="dialog" aria-modal="true" aria-label="Opción de platos" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3">
-          <form onSubmit={(e) => void guardar(e)} className="w-full max-w-lg max-h-[92vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-2xl p-5 flex flex-col gap-4 text-left">
-            <h3 className="text-lg font-black text-white">{form.id ? 'Editar opción' : 'Nueva opción'}</h3>
-            <label className="text-sm font-bold text-slate-300">
+        <Dialogo
+          titulo={form.id ? 'Editar opción' : 'Nueva opción'}
+          onCerrar={() => setForm(null)}
+          bloqueado={guardando}
+          pie={
+            <>
+              {error && <p role="alert" className={avisoError}>⚠ {error}</p>}
+              <button type="submit" form="form-opcion" disabled={guardando} className={botonPrincipal}>{guardando ? 'Guardando...' : 'Guardar'}</button>
+            </>
+          }
+        >
+          <form id="form-opcion" onSubmit={(e) => void guardar(e)} className="flex flex-col gap-4">
+            <label className="font-bold">
               Nombre
-              <input required maxLength={40} value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Término" className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-base font-normal" />
+              <input required maxLength={40} value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Término" className={`${campo} mt-1 font-normal`} />
             </label>
-            <label className="text-sm font-bold text-slate-300">
+            <label className="font-bold">
               Respuestas, una por línea
-              <textarea required rows={4} value={form.opciones} onChange={(e) => setForm({ ...form, opciones: e.target.value })} placeholder={'Medio\n3/4\nBien asado'} className="mt-1 w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-white text-base font-normal" />
+              <textarea required rows={4} value={form.opciones} onChange={(e) => setForm({ ...form, opciones: e.target.value })} placeholder={'Medio\n3/4\nBien asado'} className={`${campo} mt-1 py-2 font-normal`} />
             </label>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col">
               {(
                 [
                   ['obligatorio', 'El mesero debe responderla siempre'],
                   ['multiple', 'Se pueden elegir varias respuestas'],
                   ['activo', 'Activa'],
                 ] as const
-              ).map(([campo, texto]) => (
-                <label key={campo} className="flex items-center gap-3 min-h-[40px] text-sm text-slate-200">
-                  <input type="checkbox" checked={form[campo]} onChange={(e) => setForm({ ...form, [campo]: e.target.checked })} className="w-5 h-5" />
+              ).map(([clave, texto]) => (
+                <label key={clave} className="flex items-center gap-3 min-h-[48px]">
+                  <input type="checkbox" checked={form[clave]} onChange={(e) => setForm({ ...form, [clave]: e.target.checked })} className={casilla} />
                   {texto}
                 </label>
               ))}
             </div>
 
-            <fieldset className="shrink-0 border border-slate-700 rounded-xl p-3">
-              <legend className="px-1 text-sm font-bold text-slate-300">Platos que la usan ({form.platos.length})</legend>
-              <div className="max-h-56 overflow-y-auto">
+            <fieldset className="border-t border-slate-300 pt-3">
+              <legend className="pr-2 font-bold">Platos que la usan ({form.platos.length})</legend>
               {[...porCategoria].map(([cat, lista]) => {
                 const ids = lista.map((p) => p.id)
                 const todos = ids.every((id) => form.platos.includes(id))
                 return (
                   <div key={cat} className="mb-3">
-                    <label className="flex items-center gap-3 min-h-[40px] text-sm font-bold text-white">
-                      <input type="checkbox" checked={todos} onChange={() => alternarPlatos(ids, !todos)} className="w-5 h-5" />
+                    <label className="flex items-center gap-3 min-h-[48px] text-nombre font-extrabold">
+                      <input type="checkbox" checked={todos} onChange={() => alternarPlatos(ids, !todos)} className={casilla} />
                       Todos: {cat}
                     </label>
                     {lista.map((p) => (
-                      <label key={p.id} className="flex items-center gap-3 min-h-[40px] pl-6 text-sm text-slate-200">
-                        <input type="checkbox" checked={form.platos.includes(p.id)} onChange={(e) => alternarPlatos([p.id], e.target.checked)} className="w-5 h-5" />
+                      <label key={p.id} className="flex items-center gap-3 min-h-[48px] pl-6">
+                        <input type="checkbox" checked={form.platos.includes(p.id)} onChange={(e) => alternarPlatos([p.id], e.target.checked)} className={casilla} />
                         {p.nombre}
                       </label>
                     ))}
                   </div>
                 )
               })}
-              </div>
             </fieldset>
-
-            {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-            <div className="flex gap-3">
-              <button type="button" disabled={guardando} onClick={() => setForm(null)} className="flex-1 min-h-[48px] rounded-xl bg-slate-700 text-slate-100 font-bold">Cancelar</button>
-              <button type="submit" disabled={guardando} className="flex-1 min-h-[48px] rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-50">{guardando ? 'Guardando...' : 'Guardar'}</button>
-            </div>
           </form>
-        </div>
+        </Dialogo>
       )}
     </div>
   )
