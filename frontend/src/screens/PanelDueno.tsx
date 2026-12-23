@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { mensajeDeError } from '../lib/errors'
 import { formatCantidad, formatCOP } from '../lib/formato'
 import { supabase } from '../lib/supabase'
+import MovimientosMes from '../components/panel/MovimientosMes'
 import { avisoError, botonOpcion, botonSecundario, dinero, iconoMetodo, panel, type MetodoPagoUI } from '../lib/estilos'
 
 interface DatosPanel {
@@ -229,6 +230,8 @@ export const PanelDueno: React.FC = () => {
           )}
         </div>
       )}
+
+      <MovimientosMes />
     </div>
   )
 }

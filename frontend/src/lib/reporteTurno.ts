@@ -22,7 +22,7 @@ interface TurnoReporte {
   diferencia: number | null
 }
 
-interface MovCaja {
+export interface MovCaja {
   id: number
   tipo: 'ingreso' | 'egreso'
   categoria: string
@@ -33,7 +33,7 @@ interface MovCaja {
   fecha: string
 }
 
-interface DetalleVendido {
+export interface DetalleVendido {
   id: number
   producto_id: number
   cantidad: number
@@ -42,14 +42,14 @@ interface DetalleVendido {
   productos: { nombre: string; precio: number; categorias: { nombre: string } | null } | null
 }
 
-interface VentaRapidaTurno {
+export interface VentaRapidaTurno {
   id: number
   total: number
   anulada: boolean
   items: VentaRapidaItem[] | null
 }
 
-interface MovInventario {
+export interface MovInventario {
   id: number
   insumo_id: number
   tipo: string
@@ -68,18 +68,18 @@ interface InsumoReporte {
   activo: boolean
 }
 
-type Celda = { value: string | number; format?: string; fontWeight?: 'bold'; backgroundColor?: string; textColor?: string } | null
+export type Celda = { value: string | number; format?: string; fontWeight?: 'bold'; backgroundColor?: string; textColor?: string } | null
 
-const PESOS = '"$"#,##0'
-const num = (v: unknown): number => Number(v) || 0
+export const PESOS = '"$"#,##0'
+export const num = (v: unknown): number => Number(v) || 0
 const redondear = (v: number): number => Math.round(v * 1000) / 1000
-const texto = (value: string): Celda => ({ value })
-const cantidad = (value: number): Celda => ({ value: redondear(value) })
-const pesos = (value: number): Celda => ({ value: Math.round(value), format: PESOS })
-const negrita = (celda: Celda): Celda => celda && { ...celda, fontWeight: 'bold' }
-const encabezado = (titulos: string[]): Celda[] =>
+export const texto = (value: string): Celda => ({ value })
+export const cantidad = (value: number): Celda => ({ value: redondear(value) })
+export const pesos = (value: number): Celda => ({ value: Math.round(value), format: PESOS })
+export const negrita = (celda: Celda): Celda => celda && { ...celda, fontWeight: 'bold' }
+export const encabezado = (titulos: string[]): Celda[] =>
   titulos.map((value) => ({ value, fontWeight: 'bold', backgroundColor: '#1E3A8A', textColor: '#FFFFFF' }))
-const fechaTexto = (f: string | null): string =>
+export const fechaTexto = (f: string | null): string =>
   f ? new Date(f).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : ''
 
 async function cargarDatos(turnoId: number) {
@@ -143,7 +143,7 @@ async function cargarDatos(turnoId: number) {
 
 type DatosTurno = Awaited<ReturnType<typeof cargarDatos>>
 
-function hojaVentas({ detalles, rapidas }: DatosTurno) {
+export function hojaVentas({ detalles, rapidas }: { detalles: DetalleVendido[]; rapidas: VentaRapidaTurno[] }) {
   const porProducto = new Map<
     number,
     { nombre: string; categoria: string; mesas: number; rapida: number; envases: number; total: number }
@@ -334,7 +334,7 @@ function hojaResumen({ turno, caja, rapidas }: DatosTurno, totalMesas: number, t
   return data
 }
 
-const anchos = (...valores: number[]) => valores.map((width) => ({ width }))
+export const anchos = (...valores: number[]) => valores.map((width) => ({ width }))
 
 /** Genera y descarga el Excel del turno. Lanza un error si no se pudieron leer los datos. */
 export async function descargarReporteTurno(turnoId: number): Promise<void> {
