@@ -11,6 +11,7 @@ import Dialogo from '../components/ui/Dialogo'
 import CategoryTabs from '../components/pedido/CategoryTabs'
 import SearchBar from '../components/pedido/SearchBar'
 import ProductGrid from '../components/pedido/ProductGrid'
+import { useMasPedidos } from '../hooks/useMasPedidos'
 import { hayPedidoSinEnviar, getRecargoEnvaseProducto } from '../hooks/useCart'
 import { downloadCsvReport, getFechaArchivoStamp } from '../lib/csvExport'
 import type { VentaRapida, VentaRapidaItem } from '../types/database'
@@ -133,6 +134,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
   const [loadingVentasRapidas, setLoadingVentasRapidas] = useState<boolean>(false)
   const [busquedaRapida, setBusquedaRapida] = useState<string>('')
   const [categoriaRapidaId, setCategoriaRapidaId] = useState<number | null>(null)
+  const masPedidos = useMasPedidos()
   const [carritoRapido, setCarritoRapido] = useState<ItemCarritoRapido[]>([])
   const [metodoPagoRapido, setMetodoPagoRapido] = useState<MetodoPagoRapido>('efectivo')
   // En el celular la venta se abre desde la barra de abajo
@@ -1082,7 +1084,7 @@ export const MapaMesas: React.FC<MapaMesasProps> = ({ onSelectMesa }) => {
                   <p className="py-16 text-center text-nombre font-bold">Cargando la carta...</p>
                 ) : (
                   <div className="[&>div]:!pb-0">
-                    <ProductGrid productos={productosFiltradosRapida} onAddToCart={agregarAlCarritoRapido} cartItems={carritoRapido.map((i) => ({ ...i, clave: String(i.producto_id), opciones: [] }))} />
+                    <ProductGrid productos={productosFiltradosRapida} onAddToCart={agregarAlCarritoRapido} cartItems={carritoRapido.map((i) => ({ ...i, clave: String(i.producto_id), opciones: [] }))} destacados={categoriaRapidaId === null && !busquedaRapida.trim() ? masPedidos : []} />
                   </div>
                 )}
               </div>

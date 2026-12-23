@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { useMenu } from '../hooks/useMenu'
+import { useMasPedidos } from '../hooks/useMasPedidos'
 import { useCart } from '../hooks/useCart'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError } from '../lib/errors'
@@ -46,6 +47,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
   }, [])
   const { user } = useAuth()
   const { productos, categorias, loading, error, refetch } = useMenu()
+  const masPedidos = useMasPedidos()
   const {
     items,
     addItem,
@@ -285,7 +287,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
             <CategoryTabs categorias={categorias} selectedCategoriaId={selectedCategoriaId} onSelectCategoria={setSelectedCategoriaId} />
           </div>
 
-          <ProductGrid productos={productosFiltrados} onAddToCart={handleAddToCart} cartItems={items} />
+          <ProductGrid productos={productosFiltrados} onAddToCart={handleAddToCart} cartItems={items} destacados={selectedCategoriaId === null && !searchQuery.trim() ? masPedidos : []} />
         </div>
 
         <CartBar
