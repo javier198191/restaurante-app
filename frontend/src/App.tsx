@@ -13,6 +13,7 @@ import Inventario from './screens/Inventario'
 import Personal from './screens/Personal'
 import PanelDueno from './screens/PanelDueno'
 import Ajustes from './screens/Ajustes'
+import PedidosSinEnviar from './components/pedido/PedidosSinEnviar'
 import { avisoAtencion, avisoOk, botonSecundario, panel } from './lib/estilos'
 
 const SECCIONES = {
@@ -117,6 +118,7 @@ function MainContent() {
       </header>
 
       <main className={`flex-1 ${enfocado || secciones.length === 1 ? 'pb-6' : 'pb-24 lg:pb-8'}`}>
+        {vista === 'mapa' && <PedidosSinEnviar />}
         {vista === 'mapa' && (
           <MapaMesas
             onSelectMesa={(id, estado, numero) => {

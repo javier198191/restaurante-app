@@ -160,8 +160,8 @@ const Personal: React.FC = () => {
       setModalCrearError('Escribe un correo válido.')
       return
     }
-    if (!password || password.length < 6) {
-      setModalCrearError('La contraseña debe tener mínimo 6 letras o números.')
+    if (!password || password.length < 8) {
+      setModalCrearError('La contraseña debe tener mínimo 8 letras o números.')
       return
     }
 
@@ -250,8 +250,8 @@ const Personal: React.FC = () => {
     if (!empleadoPassword) return
     setModalPasswordError(null)
 
-    if (nuevaPassword.length < 6) {
-      setModalPasswordError('La contraseña debe tener mínimo 6 letras o números.')
+    if (nuevaPassword.length < 8) {
+      setModalPasswordError('La contraseña debe tener mínimo 8 letras o números.')
       return
     }
     if (nuevaPassword !== confirmarPassword) {
@@ -535,8 +535,8 @@ const Personal: React.FC = () => {
               <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} disabled={guardandoCrear} className={campo} />
             </label>
             <label className="flex flex-col gap-1 text-cuerpo font-bold">
-              Contraseña (mínimo 6)
-              <input type="password" required minLength={6} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={guardandoCrear} className={campo} />
+              Contraseña (mínimo 8)
+              <input type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={guardandoCrear} className={campo} />
             </label>
             <SelectorCargo valor={empleadoRole} onElegir={setEmpleadoRole} disabled={guardandoCrear} />
           </form>
@@ -586,12 +586,12 @@ const Personal: React.FC = () => {
           <p className="break-words text-nombre font-bold">{empleadoPassword.nombre || empleadoPassword.email}</p>
           <form id="form-clave-empleado" onSubmit={handleGuardarPassword} className="flex flex-col gap-4">
             <label className="flex flex-col gap-1 text-cuerpo font-bold">
-              Contraseña nueva (mínimo 6)
-              <input type="password" required minLength={6} autoComplete="new-password" value={nuevaPassword} onChange={(e) => setNuevaPassword(e.target.value)} disabled={guardandoPassword} className={campo} />
+              Contraseña nueva (mínimo 8)
+              <input type="password" required minLength={8} autoComplete="new-password" value={nuevaPassword} onChange={(e) => setNuevaPassword(e.target.value)} disabled={guardandoPassword} className={campo} />
             </label>
             <label className="flex flex-col gap-1 text-cuerpo font-bold">
               Repite la contraseña
-              <input type="password" required minLength={6} autoComplete="new-password" value={confirmarPassword} onChange={(e) => setConfirmarPassword(e.target.value)} disabled={guardandoPassword} className={campo} />
+              <input type="password" required minLength={8} autoComplete="new-password" value={confirmarPassword} onChange={(e) => setConfirmarPassword(e.target.value)} disabled={guardandoPassword} className={campo} />
             </label>
           </form>
         </Dialogo>

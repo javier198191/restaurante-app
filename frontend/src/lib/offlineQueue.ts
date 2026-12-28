@@ -15,6 +15,10 @@ export interface PedidoPendiente {
   items: OrderItem[]
   mesero_nombre?: string | null
   createdAt?: string
+  /** Para mostrarlo en pantalla sin tener que consultar la carta */
+  resumen?: { mesa: string; platos: string[] }
+  /** Por qué no se envía solo. Si existe, espera a que una persona decida. */
+  problema?: string
 }
 
 const DB_NAME = 'restaurante_offline_db'
@@ -36,16 +40,11 @@ function getDB(): Promise<any> {
   return dbPromise
 }
 
-type QueueListener = (count: number) => void
+type QueueListener = () => void
 const listeners = new Set<QueueListener>()
 
-async function notifyListeners(): Promise<void> {
-  try {
-    const count = await getQueueCount()
-    listeners.forEach((listener) => listener(count))
-  } catch (error) {
-    console.error('Error al notificar observadores de la cola offline:', error)
-  }
+function notifyListeners(): void {
+  listeners.forEach((listener) => listener())
 }
 
 /**
@@ -57,7 +56,7 @@ export async function addToQueue(pedido: PedidoPendiente): Promise<void> {
     ...pedido,
     createdAt: pedido.createdAt || new Date().toISOString(),
   })
-  await notifyListeners()
+  notifyListeners()
 }
 
 /**
@@ -74,46 +73,35 @@ export async function getQueue(): Promise<PedidoPendiente[]> {
 export async function removeFromQueue(cliente_uuid: string): Promise<void> {
   const db = await getDB()
   await db.delete(STORE_NAME, cliente_uuid)
-  await notifyListeners()
+  notifyListeners()
 }
 
 /**
- * Devuelve el conteo de pedidos pendientes en la cola.
+ * Pedidos guardados en este equipo, separados en los que se enviarán solos
+ * y los que necesitan que una persona decida. Se actualiza con cada cambio.
  */
-export async function getQueueCount(): Promise<number> {
-  const db = await getDB()
-  return db.count(STORE_NAME)
-}
-
-/**
- * Hook de React que expone el número de pedidos pendientes en cola.
- * Se actualiza reactivamente cada vez que se agrega o remueve un pedido.
- */
-export function usePendingCount(): number {
-  const [count, setCount] = useState<number>(0)
+export function usePedidosGuardados(): { enEspera: PedidoPendiente[]; conProblema: PedidoPendiente[] } {
+  const [pedidos, setPedidos] = useState<PedidoPendiente[]>([])
 
   useEffect(() => {
-    let isMounted = true
-
-    getQueueCount()
-      .then((c) => {
-        if (isMounted) setCount(c)
-      })
-      .catch((err) => console.error('Error al obtener conteo inicial de pedidos pendientes:', err))
-
-    const handleUpdate = (newCount: number) => {
-      if (isMounted) {
-        setCount(newCount)
-      }
+    let montado = true
+    const leer = () => {
+      getQueue()
+        .then((cola) => {
+          if (montado) setPedidos(cola)
+        })
+        .catch((err) => console.error('Error al leer los pedidos guardados:', err))
     }
-
-    listeners.add(handleUpdate)
-
+    leer()
+    listeners.add(leer)
     return () => {
-      isMounted = false
-      listeners.delete(handleUpdate)
+      montado = false
+      listeners.delete(leer)
     }
   }, [])
 
-  return count
+  return {
+    enEspera: pedidos.filter((p) => !p.problema),
+    conProblema: pedidos.filter((p) => p.problema),
+  }
 }

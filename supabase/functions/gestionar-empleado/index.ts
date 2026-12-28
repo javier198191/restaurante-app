@@ -70,8 +70,8 @@ Deno.serve(async (req: Request) => {
       if (!email || !email.includes("@")) {
         return jsonResponse({ error: "Ingresa un correo electrónico válido." }, 400)
       }
-      if (password.length < 6) {
-        return jsonResponse({ error: "La contraseña debe tener al menos 6 caracteres." }, 400)
+      if (password.length < 8) {
+        return jsonResponse({ error: "La contraseña debe tener al menos 8 caracteres." }, 400)
       }
       if (!VALID_ROLES.has(role)) {
         return jsonResponse({ error: "Rol inválido. Usa mesero, cajero o admin." }, 400)
@@ -162,9 +162,9 @@ Deno.serve(async (req: Request) => {
     // =========================================================================
     if (action === "reset_password") {
       const newPassword = String(payload?.password || "")
-      if (newPassword.length < 6) {
+      if (newPassword.length < 8) {
         return jsonResponse(
-          { error: "La nueva contraseña debe tener al menos 6 caracteres." },
+          { error: "La nueva contraseña debe tener al menos 8 caracteres." },
           400
         )
       }

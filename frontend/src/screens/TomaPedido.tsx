@@ -5,7 +5,7 @@ import { useCart } from '../hooks/useCart'
 import { useAuth } from '../context/AuthContext'
 import { mensajeDeError } from '../lib/errors'
 import { submitOrder, isCajaCerradaError } from '../lib/orders'
-import { usePendingCount } from '../lib/offlineQueue'
+import { usePedidosGuardados } from '../lib/offlineQueue'
 
 import CategoryTabs from '../components/pedido/CategoryTabs'
 import SearchBar from '../components/pedido/SearchBar'
@@ -61,7 +61,7 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
     totalEnvases,
     total,
   } = useCart(productos, Number(propMesaId ?? mesaIdInicial))
-  const pendingCount = usePendingCount()
+  const pendingCount = usePedidosGuardados().enEspera.length
   const [modoParaLlevarDefault, setModoParaLlevarDefault] = useState<boolean>(false)
 
   // 100% dependiente de la ruta o navegación (useParams / pathname / hash / props)
@@ -180,7 +180,13 @@ export const TomaPedido: React.FC<TomaPedidoProps> = ({
         }
       })
 
-      const res = await submitOrder(mesaId, user.id, orderItems)
+      const res = await submitOrder(mesaId, user.id, orderItems, {
+        mesa: numeroMesa,
+        platos: items.map((item) => {
+          const nombre = productos.find((p) => p.id === item.producto_id)?.nombre ?? 'Producto'
+          return `${item.cantidad} ${nombre}${item.es_para_llevar ? ' (para llevar)' : ''}`
+        }),
+      })
 
       if (res.success) {
         clearCart()

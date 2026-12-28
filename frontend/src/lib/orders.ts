@@ -4,7 +4,7 @@ import { addToQueue, type OrderItem, type PedidoPendiente } from './offlineQueue
 export type SubmitOrderResult =
   | { success: true; pedidoId: number; pending?: false }
   | { success: false; pending: true; error?: string }
-  | { success: false; pending: false; cajaCerrada: true; error: string }
+  | { success: false; pending: false; cajaCerrada?: boolean; error: string }
 
 export interface CrearPedidoParams {
   cliente_uuid: string
@@ -29,6 +29,14 @@ export function isCajaCerradaError(err: unknown): boolean {
 }
 
 /**
+ * El servidor recibió el pedido y dijo que no: repetirlo no sirve de nada.
+ * Sin respuesta (0), sesión vencida (401), espera (408, 429) o caída (5xx) sí se reintenta.
+ */
+export function esRechazo(status: number): boolean {
+  return status >= 400 && status < 500 && ![401, 408, 429].includes(status)
+}
+
+/**
  * Función centralizada para invocar la RPC 'crear_pedido_completo' en Supabase.
  * Es el único punto en todo el proyecto donde se llama a este RPC.
  */
@@ -49,12 +57,14 @@ export async function callCrearPedido(pedido: CrearPedidoParams) {
  * 2. Intenta llamar la RPC 'crear_pedido_completo' mediante callCrearPedido().
  * 3. Si tiene éxito, devuelve { success: true, pedidoId }.
  * 4. Si la RPC responde que no hay turno de caja abierto, NO lo encola y devuelve { success: false, pending: false, cajaCerrada: true }.
- * 5. Si falla por red (catch), encola el pedido en IndexedDB y devuelve { success: false, pending: true }.
+ * 5. Si el servidor lo rechaza por otro motivo, devuelve el motivo y NO lo encola.
+ * 6. Si falla por red, encola el pedido en IndexedDB y devuelve { success: false, pending: true }.
  */
 export async function submitOrder(
   mesa_id: number,
   usuario_id: string,
   items: OrderItem[],
+  resumen?: PedidoPendiente['resumen'],
   mesero_nombre?: string | null
 ): Promise<SubmitOrderResult> {
   const cliente_uuid = crypto.randomUUID()
@@ -80,12 +90,15 @@ export async function submitOrder(
     usuario_id,
     items,
     mesero_nombre: meseroEmail,
+    resumen,
   }
 
+  let rechazado = false
   try {
-    const { data, error } = await callCrearPedido(orderData)
+    const { data, error, status } = await callCrearPedido(orderData)
 
     if (error) {
+      rechazado = esRechazo(status)
       throw error
     }
 
@@ -113,6 +126,11 @@ export async function submitOrder(
         cajaCerrada: true,
         error: errorMsg,
       }
+    }
+
+    if (rechazado) {
+      console.warn('El servidor rechazó el pedido:', errorMsg)
+      return { success: false, pending: false, error: errorMsg }
     }
 
     console.warn(
